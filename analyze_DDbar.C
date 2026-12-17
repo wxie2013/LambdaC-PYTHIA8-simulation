@@ -10,8 +10,10 @@
 #include "TH2D.h"
 #include "TLatex.h"
 #include "TLegend.h"
+#include "TLorentzVector.h"
 #include "TMath.h"
 #include "TROOT.h"
+#include "TRandom3.h"
 #include "TStyle.h"
 #include "TSystem.h"
 #include "TTree.h"
@@ -40,6 +42,49 @@ float transition_phi(float& D0del_phi) {
         D0del_phi = std::nextafter(static_cast<float>(1.5 * TMath::Pi()), 0.0f);
     }
     return D0del_phi;
+}
+
+bool passD0KpiTrackEta(float pt, float y, float phi, float trk_eta_max, TRandom3& rng) {
+    constexpr double mD = 1.86484, mK = 0.493677, mPi = 0.139570;
+    const double pstar = std::sqrt((mD * mD - (mK + mPi) * (mK + mPi)) *
+                                   (mD * mD - (mK - mPi) * (mK - mPi))) / (2.0 * mD);
+    const double mt = std::hypot(mD, static_cast<double>(pt));
+    TLorentzVector pD(pt * std::cos(phi), pt * std::sin(phi), mt * std::sinh(y), mt * std::cosh(y));
+
+    const double costh = rng.Uniform(-1.0, 1.0);
+    const double sinth = std::sqrt(std::max(0.0, 1.0 - costh * costh));
+    const double phis  = rng.Uniform(0.0, 2.0 * TMath::Pi());
+    const double px = pstar * sinth * std::cos(phis);
+    const double py = pstar * sinth * std::sin(phis);
+    const double pz = pstar * costh;
+
+    TLorentzVector k(px, py, pz, std::hypot(mK, pstar));
+    TLorentzVector pi(-px, -py, -pz, std::hypot(mPi, pstar));
+    const TVector3 bv = pD.BoostVector();
+    k.Boost(bv);
+    pi.Boost(bv);
+    return (std::fabs(k.Eta()) < trk_eta_max) && (std::fabs(pi.Eta()) < trk_eta_max);
+}
+
+struct CachedD0Decay {
+    int pid;
+    float pt;
+    float y;
+    float phi;
+    bool pass;
+};
+
+bool evalOrLookupD0(
+    std::vector<CachedD0Decay>& cache,
+    int pid, float pt, float y, float phi,
+    float trk_eta_max, TRandom3& rng
+) {
+    for (const auto& d : cache) {
+        if (d.pid == pid && d.pt == pt && d.y == y && d.phi == phi) return d.pass;
+    }
+    const bool ok = passD0KpiTrackEta(pt, y, phi, trk_eta_max, rng);
+    cache.push_back({pid, pt, y, phi, ok});
+    return ok;
 }
 
 void divideByBinWidth(TH1D* h) {
@@ -179,7 +224,8 @@ void analyze_DDbar(
     float pt_max = 100.0,
     float y_max = 1.0,
     bool save_plots = true,
-    const char* plot_dir = "figures"
+    const char* plot_dir = "figures",
+    float trk_eta_max = -1.0
 ) {
     gROOT->SetBatch(kTRUE);
     gStyle->SetOptStat(0);
@@ -224,6 +270,7 @@ void analyze_DDbar(
     }
 
     // Connect tree branches.
+    Int_t pid1 = 0, pid2 = 0, ievt = -1;
     Float_t pt1 = 0.0f, pt2 = 0.0f, y1 = 0.0f, y2 = 0.0f;
     Float_t phi1 = 0.0f, phi2 = 0.0f, xT = 0.0f;
     Bool_t is_OS = kFALSE;
@@ -231,6 +278,9 @@ void analyze_DDbar(
     Bool_t same_hard_scattering = kFALSE;
     Int_t category = 0;
 
+    if (ddbar->GetBranch("pid1")) ddbar->SetBranchAddress("pid1", &pid1);
+    if (ddbar->GetBranch("pid2")) ddbar->SetBranchAddress("pid2", &pid2);
+    if (ddbar->GetBranch("ievt")) ddbar->SetBranchAddress("ievt", &ievt);
     ddbar->SetBranchAddress("pt1", &pt1);
     ddbar->SetBranchAddress("pt2", &pt2);
     ddbar->SetBranchAddress("y1", &y1);
@@ -315,13 +365,26 @@ void analyze_DDbar(
         h->Sumw2();
     }
 
+    TRandom3 rng(12345);
+    Int_t prev_ievt = -999999;
+    std::vector<CachedD0Decay> evt_d0_cache;
+
     Long64_t nEntries = ddbar->GetEntries();
     Long64_t nPassCuts = 0;
     for (Long64_t i = 0; i < nEntries; ++i) {
         ddbar->GetEntry(i);
+        if (trk_eta_max > 0.0f && ievt != prev_ievt) {
+            evt_d0_cache.clear();
+            prev_ievt = ievt;
+        }
 
         if (pt1 < pt1_min || pt2 < pt2_min || pt1 >= pt_max || pt2 >= pt_max) continue;
         if (std::fabs(y1) >= y_max || std::fabs(y2) >= y_max) continue;
+        if (trk_eta_max > 0.0f) {
+            const bool ok1 = evalOrLookupD0(evt_d0_cache, pid1, pt1, y1, phi1, trk_eta_max, rng);
+            const bool ok2 = evalOrLookupD0(evt_d0_cache, pid2, pt2, y2, phi2, trk_eta_max, rng);
+            if (!ok1 || !ok2) continue;
+        }
         ++nPassCuts;
 
         const bool is_prompt = (!bhadr_decay1 && !bhadr_decay2);
@@ -525,7 +588,9 @@ void analyze_DDbar(
         std::cout << "Run metadata     : hRunInfo not present (cross-section normalization skipped)" << std::endl;
     }
     std::cout << "Kinematic cuts   : pt1 >= " << pt1_min << ", pt2 >= " << pt2_min
-              << ", pt < " << pt_max << " GeV/c, |y1,y2| < " << y_max << std::endl;
+              << ", pt < " << pt_max << " GeV/c, |y1,y2| < " << y_max
+              << (trk_eta_max > 0.0f ? Form(", D0->Kpi |eta_trk| < %.1f", trk_eta_max) : "")
+              << std::endl;
     std::cout << "Total tree pairs : " << nEntries << "  | Passing cuts: " << nPassCuts << std::endl;
     std::cout << "OS prompt pairs  : " << n_os_prompt
               << "  | SS prompt pairs: " << n_ss_prompt
@@ -591,8 +656,9 @@ void analyze_DDbar(
         gSystem->mkdir(plot_dir, kTRUE);
 
         std::string header = Form(
-            "PYTHIA8 pp #sqrt{s} = %.2f TeV, p_{T1}>%.1f, p_{T2}>%.1f GeV/c, |y|<%.1f",
-            (eCM_GeV > 0.0 ? eCM_GeV / 1000.0 : 5.36), pt1_min, pt2_min, y_max
+            "PYTHIA8 pp #sqrt{s} = %.2f TeV, p_{T1}>%.1f, p_{T2}>%.1f GeV/c, |y|<%.1f%s",
+            (eCM_GeV > 0.0 ? eCM_GeV / 1000.0 : 5.36), pt1_min, pt2_min, y_max,
+            (trk_eta_max > 0.0f ? Form(", |#eta_{trk}|<%.1f", trk_eta_max) : "")
         );
 
         TH1D* p_dphi_tot = has_lumi ? h_dphi_OS_prompt_xsec : h_dphi_OS_prompt;

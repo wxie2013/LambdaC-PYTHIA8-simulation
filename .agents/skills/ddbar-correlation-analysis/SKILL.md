@@ -16,7 +16,7 @@ cd ~/LambdaC-PYTHIA8-simulation
 root -l -b -q 'analyze_DDbar.C("oo.root", "root_file/DDbar_dphi_xT.root", 2.0, 2.0, 100.0, 1.0, true, "figures")'
 ```
 
-Arguments: `(infile, outfile, pt1_min, pt2_min, pt_max, y_max, save_plots, plot_dir)`.
+Arguments: `(infile, outfile, pt1_min, pt2_min, pt_max, y_max, save_plots, plot_dir, trk_eta_max = -1.0)`. (`analyze_DDbar_pTgroups.C` takes `(infile, outfile, y_max, pt_max, plot_dir, trk_eta_max = -1.0)`; setting `trk_eta_max = 2.4` applies an isotropic rest-frame $D^0 \to K^-\pi^+$ decay requiring $|\eta_{K,\pi}| < 2.4$ on all four daughter tracks.)
 
 ## 2. Inspect Outputs
 - **Histograms saved to `outfile`**:

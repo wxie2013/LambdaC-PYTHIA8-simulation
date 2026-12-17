@@ -13,7 +13,8 @@ PYTHIA8 + EvtGen + ROOT simulation suite for charm hadron studies in proton–pr
 | :--- | :--- |
 | `DDbar.C` | Main PYTHIA8 (+ optional EvtGen) generator for $D^0/\bar{D}^0$ pairs; computes `delta_phi`, `xT`, pair kinematics, prompt/non-prompt flags, and FCR/FEX/GSP production categories. |
 | `analyze_DDbar.C` | ROOT analysis & plotting macro producing $\Delta\phi$ and $x_T$ spectra (prompt OS, SS, OS$-$SS, inclusive, non-prompt, FCR/FEX/GSP/Uncorrelated, and 2D $\Delta\phi$ vs $x_T$). |
-| `analyze_DDbar_pTgroups.C` | ROOT macro computing $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}\Delta\phi$ and $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}x_T$ across the 8 `(pT_lead, pT_sub)` threshold groups. |
+| `analyze_DDbar_pTgroups.C` | ROOT macro computing $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}\Delta\phi$ and $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}x_T$ across the 8 `(pT_lead, pT_sub)` threshold groups (with optional $D^0 \to K^-\pi^+$ $|\eta_{\text{trk}}|$ fiducial cut). |
+| `plot_cms_y_study.C` | ROOT macro quantifying CMS $D^0 \to K^-\pi^+$ two-track acceptance $\varepsilon_{\text{acc}}(|y|, p_T)$, weight blow-up $1/\varepsilon_{\text{acc}}$, and effective pair statistics $N_{\text{eff}}(y_{\max})$. |
 | `run_DDbar` | Quick local execution script for `DDbar` (50k events, `SoftQCD_Nondiff_ON`, `Monash`, 5.36 TeV). |
 | `run_DDbar_parallel.sh` | Parallel multi-core local runner for `DDbar` with automatic `hadd` merge into `output/`. |
 | `slum_sub_ddbar.py` | Configurable Slurm job generator/submitter for large-scale `DDbar` production (with `--dry-run`). |
@@ -105,6 +106,7 @@ Parameters:
 6. `y_max` (default `1.0`, $|y_1| < y_{\max}$ and $|y_2| < y_{\max}$)
 7. `save_plots` (default `true`, saves `DDbar_dphi.{pdf,png}` and `DDbar_xT.{pdf,png}`)
 8. `plot_dir` (default `"figures"`)
+9. `trk_eta_max` (optional, default `-1.0` = disabled; when `> 0`, e.g. `2.4`, decays each $D^0 \to K^-\pi^+$ isotropically in its rest frame and requires $|\eta_{K,\pi}| < \text{trk\_eta\_max}$ on all four daughter tracks)
 
 Outputs in `outfile`:
 - Raw counts: `h_dphi_*`, `h_xT_*`, and `h2_dphi_xT_OS_prompt`
@@ -117,6 +119,8 @@ For multi-threshold `(pT_leading, pT_subleading)` analysis (`(3,3), (6,3), (5,1)
 ```bash
 ./run_DDbar_parallel.sh
 root -l -b -q 'analyze_DDbar_pTgroups.C("output/ddbar_SoftQCD_CP5_5360GeV.root", "root_file/DDbar_dphi_xT_CP5_5360GeV_pTgroups.root", 1.0, 100.0, "figures")'
+# Optional 6th argument trk_eta_max (e.g. 2.4 for CMS |eta_trk| < 2.4 fiducial cut):
+root -l -b -q 'analyze_DDbar_pTgroups.C("output/ddbar_SoftQCD_CP5_5360GeV.root", "root_file/DDbar_dphi_xT_CP5_5360GeV_pTgroups_y2p0_etatrk2p4.root", 2.0, 100.0, "figures/y2p0_etatrk2p4", 2.4)'
 ```
 
 ---

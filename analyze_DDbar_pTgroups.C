@@ -10,9 +10,11 @@
 #include "TH1D.h"
 #include "TLatex.h"
 #include "TLegend.h"
+#include "TLorentzVector.h"
 #include "TMath.h"
 #include "TPad.h"
 #include "TROOT.h"
+#include "TRandom3.h"
 #include "TStyle.h"
 #include "TSystem.h"
 #include "TTree.h"
@@ -41,6 +43,50 @@ float transition_phi(float& D0del_phi) {
         D0del_phi = std::nextafter(static_cast<float>(1.5 * TMath::Pi()), 0.0f);
     }
     return D0del_phi;
+}
+
+// Isotropic 2-body D0 -> K- pi+ decay in D0 rest frame (spin-0 pseudoscalar).
+bool passD0KpiTrackEta(float pt, float y, float phi, float trk_eta_max, TRandom3& rng) {
+    constexpr double mD = 1.86484, mK = 0.493677, mPi = 0.139570;
+    const double pstar = std::sqrt((mD * mD - (mK + mPi) * (mK + mPi)) *
+                                   (mD * mD - (mK - mPi) * (mK - mPi))) / (2.0 * mD);
+    const double mt = std::hypot(mD, static_cast<double>(pt));
+    TLorentzVector pD(pt * std::cos(phi), pt * std::sin(phi), mt * std::sinh(y), mt * std::cosh(y));
+
+    const double costh = rng.Uniform(-1.0, 1.0);
+    const double sinth = std::sqrt(std::max(0.0, 1.0 - costh * costh));
+    const double phis  = rng.Uniform(0.0, 2.0 * TMath::Pi());
+    const double px = pstar * sinth * std::cos(phis);
+    const double py = pstar * sinth * std::sin(phis);
+    const double pz = pstar * costh;
+
+    TLorentzVector k(px, py, pz, std::hypot(mK, pstar));
+    TLorentzVector pi(-px, -py, -pz, std::hypot(mPi, pstar));
+    const TVector3 bv = pD.BoostVector();
+    k.Boost(bv);
+    pi.Boost(bv);
+    return (std::fabs(k.Eta()) < trk_eta_max) && (std::fabs(pi.Eta()) < trk_eta_max);
+}
+
+struct CachedD0Decay {
+    int pid;
+    float pt;
+    float y;
+    float phi;
+    bool pass;
+};
+
+bool evalOrLookupD0(
+    std::vector<CachedD0Decay>& cache,
+    int pid, float pt, float y, float phi,
+    float trk_eta_max, TRandom3& rng
+) {
+    for (const auto& d : cache) {
+        if (d.pid == pid && d.pt == pt && d.y == y && d.phi == phi) return d.pass;
+    }
+    const bool ok = passD0KpiTrackEta(pt, y, phi, trk_eta_max, rng);
+    cache.push_back({pid, pt, y, phi, ok});
+    return ok;
 }
 
 struct PtGroupSpec {
@@ -166,7 +212,8 @@ void drawGridCanvas(
     bool isDphi,
     double eCM_GeV,
     float y_max,
-    const std::string& out_base
+    const std::string& out_base,
+    float trk_eta_max = -1.0f
 ) {
     TCanvas* c = new TCanvas(cname, ctitle, 1800, 950);
     c->Divide(4, 2, 0.008, 0.012);
@@ -248,6 +295,9 @@ void drawGridCanvas(
             info.SetTextSize(0.039);
             info.DrawLatex(0.19, 0.80, Form("PYTHIA8 CP5 pp %.2f TeV", eCM_GeV / 1000.0));
             info.DrawLatex(0.19, 0.73, Form("Same-scat. D^{0}#bar{D}^{0}, |y| < %.1f", y_max));
+            if (trk_eta_max > 0.0f) {
+                info.DrawLatex(0.19, 0.66, Form("D^{0}#rightarrowK#pi, |#eta_{trk}| < %.1f", trk_eta_max));
+            }
         }
     }
 
@@ -268,7 +318,8 @@ void drawScatteringGridCanvas(
     bool isDphi,
     double eCM_GeV,
     float y_max,
-    const std::string& out_base
+    const std::string& out_base,
+    float trk_eta_max = -1.0f
 ) {
     TCanvas* c = new TCanvas(cname, ctitle, 1800, 950);
     c->Divide(4, 2, 0.008, 0.012);
@@ -351,6 +402,9 @@ void drawScatteringGridCanvas(
             info.SetTextSize(0.039);
             info.DrawLatex(0.19, 0.80, Form("PYTHIA8 CP5 pp %.2f TeV", eCM_GeV / 1000.0));
             info.DrawLatex(0.19, 0.73, Form("Prompt D^{0}#bar{D}^{0}, |y| < %.1f", y_max));
+            if (trk_eta_max > 0.0f) {
+                info.DrawLatex(0.19, 0.66, Form("D^{0}#rightarrowK#pi, |#eta_{trk}| < %.1f", trk_eta_max));
+            }
         }
     }
 
@@ -372,7 +426,8 @@ void drawOverlayCanvas(
     double eCM_GeV,
     float y_max,
     const std::string& out_base,
-    int which = 0
+    int which = 0,
+    float trk_eta_max = -1.0f
 ) {
     TCanvas* c = new TCanvas(cname, ctitle, 900, 680);
     c->SetLeftMargin(0.14);
@@ -429,11 +484,12 @@ void drawOverlayCanvas(
     TLatex header;
     header.SetNDC();
     header.SetTextFont(42);
-    header.SetTextSize(0.033);
+    header.SetTextSize(trk_eta_max > 0.0f ? 0.030 : 0.033);
+    const std::string trk_str = (trk_eta_max > 0.0f) ? Form(", |#eta_{trk}|<%.1f", trk_eta_max) : "";
     header.DrawLatex(
-        0.15, 0.935,
-        Form("PYTHIA8 SoftQCD CP5 pp #sqrt{s}=%.2f TeV, %s Prompt D^{0}#bar{D}^{0}, |y|<%.1f",
-             eCM_GeV / 1000.0, (which == 1 ? "Diff.-MPI-scat." : "Same-scat."), y_max)
+        0.14, 0.935,
+        Form("PYTHIA8 SoftQCD CP5 pp #sqrt{s}=%.2f TeV, %s Prompt D^{0}#bar{D}^{0}, |y|<%.1f%s",
+             eCM_GeV / 1000.0, (which == 1 ? "Diff.-MPI-scat." : "Same-scat."), y_max, trk_str.c_str())
     );
 
     c->SaveAs((out_base + ".pdf").c_str());
@@ -452,7 +508,8 @@ void analyze_DDbar_pTgroups(
     const char* outfile = "root_file/DDbar_dphi_xT_CP5_5360GeV_pTgroups.root",
     float y_max = 1.0,
     float pt_max = 100.0,
-    const char* plot_dir = "figures"
+    const char* plot_dir = "figures",
+    float trk_eta_max = -1.0
 ) {
     gROOT->SetBatch(kTRUE);
     gStyle->SetOptStat(0);
@@ -536,12 +593,16 @@ void analyze_DDbar_pTgroups(
         gh[g].xT_other = bookRawHist(Form("h_xT_%s_OS_prompt_other", t), ";x_{T};Pairs", nXTBins, xTMin, xTMax);
     }
 
+    Int_t pid1 = 0, pid2 = 0, ievt = -1;
     Float_t pt1 = 0.0f, pt2 = 0.0f, y1 = 0.0f, y2 = 0.0f;
     Float_t phi1 = 0.0f, phi2 = 0.0f, xT = 0.0f;
     Bool_t is_OS = kFALSE, bhadr_decay1 = kFALSE, bhadr_decay2 = kFALSE;
     Bool_t same_hard_scattering = kFALSE;
     Int_t category = 0;
 
+    if (ddbar->GetBranch("pid1")) ddbar->SetBranchAddress("pid1", &pid1);
+    if (ddbar->GetBranch("pid2")) ddbar->SetBranchAddress("pid2", &pid2);
+    if (ddbar->GetBranch("ievt")) ddbar->SetBranchAddress("ievt", &ievt);
     ddbar->SetBranchAddress("pt1", &pt1);
     ddbar->SetBranchAddress("pt2", &pt2);
     ddbar->SetBranchAddress("y1", &y1);
@@ -569,12 +630,25 @@ void analyze_DDbar_pTgroups(
                   << "different-MPI (B) and C1/C2 contributions cannot be separated." << std::endl;
     }
 
+    TRandom3 rng(12345);
+    Int_t prev_ievt = -999999;
+    std::vector<CachedD0Decay> evt_d0_cache;
+
     const Long64_t nEntries = ddbar->GetEntries();
     for (Long64_t i = 0; i < nEntries; ++i) {
         ddbar->GetEntry(i);
+        if (trk_eta_max > 0.0f && ievt != prev_ievt) {
+            evt_d0_cache.clear();
+            prev_ievt = ievt;
+        }
         if (bhadr_decay1 || bhadr_decay2) continue;
         if (std::fabs(y1) >= y_max || std::fabs(y2) >= y_max) continue;
         if (pt1 >= pt_max || pt2 >= pt_max) continue;
+        if (trk_eta_max > 0.0f) {
+            const bool ok1 = evalOrLookupD0(evt_d0_cache, pid1, pt1, y1, phi1, trk_eta_max, rng);
+            const bool ok2 = evalOrLookupD0(evt_d0_cache, pid2, pt2, y2, phi2, trk_eta_max, rng);
+            if (!ok1 || !ok2) continue;
+        }
 
         Float_t dphi = phi1 - phi2;
         transition_phi(dphi);
@@ -674,7 +748,9 @@ void analyze_DDbar_pTgroups(
     std::cout << "Run info   : eCM = " << eCM_GeV << " GeV, nAccepted = " << static_cast<Long64_t>(nAccepted)
               << ", sigmaGen = " << sigmaGen_mb << " mb, nJobs = " << nJobs << std::endl;
     std::cout << "Cuts       : Same-scattering Prompt (is_OS && !bhadr_decay1 && !bhadr_decay2 && same_hard_scattering && category>0), |y1,y2| < " << y_max
-              << ", pt < " << pt_max << " GeV/c" << std::endl;
+              << ", pt < " << pt_max << " GeV/c"
+              << (trk_eta_max > 0.0f ? Form(", D0->Kpi |eta_trk| < %.1f", trk_eta_max) : "")
+              << std::endl;
     std::cout << std::left << std::setw(10) << "Group"
               << std::right << std::setw(9) << "Corr_OS"
               << std::setw(9) << "OS-SS"
@@ -778,15 +854,15 @@ void analyze_DDbar_pTgroups(
     // Generate plots.
     gSystem->mkdir(plot_dir, kTRUE);
     const std::string pdir(plot_dir);
-    drawGridCanvas("c_dphi_grid", "D0-D0bar delta_phi pT groups", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_grid");
-    drawGridCanvas("c_xT_grid", "D0-D0bar xT pT groups", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_grid");
-    drawOverlayCanvas("c_dphi_ov", "D0-D0bar delta_phi overlay", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_overlay");
-    drawOverlayCanvas("c_xT_ov", "D0-D0bar xT overlay", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_overlay");
-    drawScatteringGridCanvas("c_dphi_scat", "D0-D0bar delta_phi by scattering origin", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_scattering_grid");
-    drawScatteringGridCanvas("c_xT_scat", "D0-D0bar xT by scattering origin", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_scattering_grid");
+    drawGridCanvas("c_dphi_grid", "D0-D0bar delta_phi pT groups", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_grid", trk_eta_max);
+    drawGridCanvas("c_xT_grid", "D0-D0bar xT pT groups", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_grid", trk_eta_max);
+    drawOverlayCanvas("c_dphi_ov", "D0-D0bar delta_phi overlay", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_overlay", 0, trk_eta_max);
+    drawOverlayCanvas("c_xT_ov", "D0-D0bar xT overlay", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_overlay", 0, trk_eta_max);
+    drawScatteringGridCanvas("c_dphi_scat", "D0-D0bar delta_phi by scattering origin", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_scattering_grid", trk_eta_max);
+    drawScatteringGridCanvas("c_xT_scat", "D0-D0bar xT by scattering origin", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_scattering_grid", trk_eta_max);
     if (has_sys_branches) {
-        drawOverlayCanvas("c_dphi_ov_diff", "D0-D0bar delta_phi overlay (diff. MPI)", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_overlay_diffMPI", 1);
-        drawOverlayCanvas("c_xT_ov_diff", "D0-D0bar xT overlay (diff. MPI)", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_overlay_diffMPI", 1);
+        drawOverlayCanvas("c_dphi_ov_diff", "D0-D0bar delta_phi overlay (diff. MPI)", groups, gh, true, eCM_GeV, y_max, pdir + "/DDbar_dphi_pTgroups_overlay_diffMPI", 1, trk_eta_max);
+        drawOverlayCanvas("c_xT_ov_diff", "D0-D0bar xT overlay (diff. MPI)", groups, gh, false, eCM_GeV, y_max, pdir + "/DDbar_xT_pTgroups_overlay_diffMPI", 1, trk_eta_max);
     }
 
     for (auto& h : gh) {
