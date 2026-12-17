@@ -1,8 +1,11 @@
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <queue>
 #include <string>
@@ -18,8 +21,14 @@
 // ROOT headers for output TTree, metadata histogram, and TMath::Pi().
 #include "TFile.h"
 #include "TH1D.h"
+#include "TLeaf.h"
 #include "TMath.h"
 #include "TTree.h"
+
+// Build provenance injected by the Makefile (-DGIT_VERSION, -DBUILD_ENV_PREFIX).
+#ifndef GIT_VERSION
+#define GIT_VERSION "unknown"
+#endif
 
 using namespace Pythia8;
 
@@ -27,9 +36,71 @@ namespace {
 
 constexpr double kDefaultECM = 5360.0;      // Run 3 pp sqrt(s) = 5.36 TeV [GeV]
 constexpr double kDefaultPTHatMin = 0.0;  // Minimum pTHat [GeV]
+constexpr double kHardQCDPTHatMinFloor = 1.0;  // PhaseSpace:pTHatMinDiverge default [GeV]
+constexpr long long kMaxSeed = 900000000LL;  // PYTHIA Random:seed limit (0 = time-based, not reproducible)
 
-bool parseBoolFlag(const std::string& val) {
-    return (val == "true" || val == "True" || val == "TRUE" || val == "1");
+const std::vector<std::string> kProcesses = {"HardQCD_ON", "SoftQCD_Nondiff_ON", "HardQCD_ccbar"};
+const std::vector<std::string> kTunes = {"Monash", "CUETP8M1", "CR0", "CR2", "CP5"};
+
+void printUsage() {
+    std::cerr << " Usage: DDbar <outfile> <nevt> <seed> <useEvtGen> <phys_process> <tune> <debug>"
+              << " [eCM_GeV] [pTHatMin_GeV]\n"
+              << "  1. output file name\n"
+              << "  2. number of events to generate (integer in [1, 2147483647]; 1e6 notation accepted)\n"
+              << "  3. random number seed (integer in [1, 900000000])\n"
+              << "  4. Flag to use EvtGen (true/false/1/0)\n"
+              << "  5. phys_process (HardQCD_ON, SoftQCD_Nondiff_ON, HardQCD_ccbar)\n"
+              << "  6. tune (Monash, CUETP8M1, CR0, CR2, CP5)\n"
+              << "  7. debug (true/false/1/0)\n"
+              << "  8. [optional] eCM in GeV (> 0; default: 5360)\n"
+              << "  9. [optional] pTHatMin in GeV (>= 0; default: 0; must be >= 1 for HardQCD_ON)\n"
+              << " Program stopped." << std::endl;
+}
+
+bool isOneOf(const std::string& val, const std::vector<std::string>& allowed) {
+    return std::find(allowed.begin(), allowed.end(), val) != allowed.end();
+}
+
+// Strict boolean flag: true/True/TRUE/1 or false/False/FALSE/0; anything else is an error.
+bool parseBoolFlag(const std::string& val, bool& out) {
+    if (val == "true" || val == "True" || val == "TRUE" || val == "1") {
+        out = true;
+        return true;
+    }
+    if (val == "false" || val == "False" || val == "FALSE" || val == "0") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+// Strict floating-point parsing: the whole string must be a finite number.
+bool parseDouble(const char* str, double& out) {
+    if (str == nullptr || str[0] == '\0') return false;
+    errno = 0;
+    char* end = nullptr;
+    const double val = std::strtod(str, &end);
+    if (end == str || *end != '\0' || errno == ERANGE || !std::isfinite(val)) return false;
+    out = val;
+    return true;
+}
+
+// Strict integral count in [minVal, maxVal]. Scientific notation with an integral value
+// (e.g. "1e6") is accepted; fractional values (e.g. "2.5") are rejected.
+bool parseCount(const char* str, long long minVal, long long maxVal, long long& out) {
+    double val = 0.0;
+    if (!parseDouble(str, val)) return false;
+    if (val != std::floor(val)) return false;
+    if (val < static_cast<double>(minVal) || val > static_cast<double>(maxVal)) return false;
+    out = static_cast<long long>(val);
+    return true;
+}
+
+// Full-precision string formatting for Pythia::readString (avoids std::to_string 6-decimal truncation).
+std::string formatDouble(double val) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.17g", val);
+    return std::string(buf);
 }
 
 bool checkFileReadable(const std::string& path) {
@@ -37,14 +108,25 @@ bool checkFileReadable(const std::string& path) {
     return ifs.good();
 }
 
+// EvtGen data directory (DECAY.DEC, evt.pdl): $EVTGEN_ROOT, else $CONDA_PREFIX/share/EvtGen,
+// else the conda env the binary was built against (BUILD_ENV_PREFIX). Empty if none is found.
 std::string resolveEvtGenDir() {
     if (const char* envEvtGen = std::getenv("EVTGEN_ROOT")) {
         if (envEvtGen[0] != '\0') return std::string(envEvtGen);
     }
     if (const char* envConda = std::getenv("CONDA_PREFIX")) {
-        if (envConda[0] != '\0') return std::string(envConda) + "/share/EvtGen";
+        if (envConda[0] != '\0') {
+            const std::string dir = std::string(envConda) + "/share/EvtGen";
+            if (checkFileReadable(dir + "/DECAY.DEC")) return dir;
+        }
     }
-    return "/home/wxie/.conda/envs/brian2/share/EvtGen";
+#ifdef BUILD_ENV_PREFIX
+    {
+        const std::string dir = std::string(BUILD_ENV_PREFIX) + "/share/EvtGen";
+        if (checkFileReadable(dir + "/DECAY.DEC")) return dir;
+    }
+#endif
+    return "";
 }
 
 // Check PDG ID for diquarks (1000 < |pid| < 10000 with 2nd digit from right == 0).
@@ -293,30 +375,63 @@ std::vector<std::tuple<int, int, int>> production_category(
 int main(int argc, char* argv[]) {
     // Check arguments.
     if (argc < 8 || argc > 10) {
-        std::cerr << " Unexpected number of command-line arguments.\n"
-                  << " Expected arguments:\n"
-                  << "  1. output file name\n"
-                  << "  2. number of events to generate\n"
-                  << "  3. random number seed\n"
-                  << "  4. Flag to use EvtGen (true or false)\n"
-                  << "  5. phys_process (HardQCD_ON, SoftQCD_Nondiff_ON, HardQCD_ccbar)\n"
-                  << "  6. tune (Monash, CUETP8M1, CR0, CR2, CP5)\n"
-                  << "  7. debug (true or false)\n"
-                  << "  8. [optional] eCM in GeV (default: 5360)\n"
-                  << "  9. [optional] pTHatMin in GeV (default: 0)\n"
-                  << " Program stopped." << std::endl;
+        std::cerr << " Unexpected number of command-line arguments (" << (argc - 1) << " given).\n";
+        printUsage();
         return 1;
     }
 
-    const char* filename = argv[1];
-    const int nevt = std::atoi(argv[2]);
-    const int seed = std::atoi(argv[3]);
-    const bool useEvtGen = parseBoolFlag(argv[4]);
+    // Strict parsing: every malformed or out-of-range argument is an error (no silent atoi/atof).
+    std::vector<std::string> errors;
+    const std::string filename = argv[1];
+    if (filename.empty()) errors.push_back("arg 1 (output file name) is empty");
+
+    long long nevtValue = 0;
+    if (!parseCount(argv[2], 1, std::numeric_limits<int>::max(), nevtValue)) {
+        errors.push_back(std::string("arg 2 (nevt) must be an integer in [1, 2147483647], got '") + argv[2] + "'");
+    }
+    long long seedValue = 0;
+    if (!parseCount(argv[3], 1, kMaxSeed, seedValue)) {
+        errors.push_back(std::string("arg 3 (seed) must be an integer in [1, 900000000], got '") + argv[3] + "'");
+    }
+    bool useEvtGen = false;
+    if (!parseBoolFlag(argv[4], useEvtGen)) {
+        errors.push_back(std::string("arg 4 (useEvtGen) must be true/false/1/0, got '") + argv[4] + "'");
+    }
     const std::string phys_process = argv[5];
+    if (!isOneOf(phys_process, kProcesses)) {
+        errors.push_back("arg 5 (phys_process) must be HardQCD_ON, SoftQCD_Nondiff_ON or HardQCD_ccbar, got '"
+                         + phys_process + "'");
+    }
     const std::string tune = argv[6];
-    const bool debug = parseBoolFlag(argv[7]);
-    const double eCM = (argc >= 9) ? std::atof(argv[8]) : kDefaultECM;
-    const double pTHatMin = (argc >= 10) ? std::atof(argv[9]) : kDefaultPTHatMin;
+    if (!isOneOf(tune, kTunes)) {
+        errors.push_back("arg 6 (tune) must be Monash, CUETP8M1, CR0, CR2 or CP5, got '" + tune + "'");
+    }
+    bool debug = false;
+    if (!parseBoolFlag(argv[7], debug)) {
+        errors.push_back(std::string("arg 7 (debug) must be true/false/1/0, got '") + argv[7] + "'");
+    }
+    double eCM = kDefaultECM;
+    if (argc >= 9 && (!parseDouble(argv[8], eCM) || eCM <= 0.0)) {
+        errors.push_back(std::string("arg 8 (eCM) must be a number > 0 [GeV], got '") + argv[8] + "'");
+    }
+    double pTHatMin = kDefaultPTHatMin;
+    bool pTHatMinOk = true;
+    if (argc >= 10 && (!parseDouble(argv[9], pTHatMin) || pTHatMin < 0.0)) {
+        errors.push_back(std::string("arg 9 (pTHatMin) must be a number >= 0 [GeV], got '") + argv[9] + "'");
+        pTHatMinOk = false;
+    }
+    if (phys_process == "HardQCD_ON" && pTHatMinOk && pTHatMin < kHardQCDPTHatMinFloor) {
+        errors.push_back("HardQCD_ON requires pTHatMin >= 1 GeV (arg 9): below PhaseSpace:pTHatMinDiverge"
+                         " (1 GeV) PYTHIA clamps pTHatMin and gives an unphysical sample"
+                         " (sigmaGen ~ 540-600 mb vs sigma_inel ~ 70 mb)");
+    }
+    if (!errors.empty()) {
+        for (const auto& err : errors) std::cerr << " !!! " << err << std::endl;
+        printUsage();
+        return 1;
+    }
+    const int nevt = static_cast<int>(nevtValue);
+    const int seed = static_cast<int>(seedValue);
 
     std::cout << "outfile: " << filename
               << " nevt: " << nevt
@@ -327,6 +442,7 @@ int main(int argc, char* argv[]) {
               << " debug: " << (debug ? "true" : "false")
               << " eCM: " << eCM << " GeV"
               << " pTHatMin: " << pTHatMin << " GeV"
+              << " codeVersion: " << GIT_VERSION
               << std::endl;
 
     if (useEvtGen) {
@@ -345,8 +461,8 @@ int main(int argc, char* argv[]) {
     pythia.readString("Random:setSeed = on");
     pythia.readString("Random:seed = " + std::to_string(seed));
 
-    pythia.readString("PhaseSpace:pTHatMin = " + std::to_string(pTHatMin));
-    pythia.readString("Beams:eCM = " + std::to_string(eCM));
+    pythia.readString("PhaseSpace:pTHatMin = " + formatDouble(pTHatMin));
+    pythia.readString("Beams:eCM = " + formatDouble(eCM));
 
     if (phys_process == "HardQCD_ON") {
         std::cout << " -- HardQCD:all = on --" << std::endl;
@@ -440,11 +556,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (phys_process == "HardQCD_ON" && pTHatMin <= 0.0) {
-        std::cerr << " !!! WARNING: HardQCD_ON with pTHatMin <= 0 is divergent;"
-                  << " pass a positive pTHatMin (argument 9). !!!" << std::endl;
-    }
-
     if (!pythia.init()) {
         std::cerr << " !!! Pythia initialization failed !!!" << std::endl;
         return 1;
@@ -454,11 +565,16 @@ int main(int argc, char* argv[]) {
     EvtGenDecays* evtgen = nullptr;
     if (useEvtGen) {
         const std::string evtgenDir = resolveEvtGenDir();
+        if (evtgenDir.empty()) {
+            std::cerr << " !!! EvtGen data directory not found: set EVTGEN_ROOT (the directory with"
+                      << " DECAY.DEC and evt.pdl) or activate the conda env. !!!" << std::endl;
+            return 1;
+        }
         const std::string decayFile = evtgenDir + "/DECAY.DEC";
         const std::string pdlFile = evtgenDir + "/evt.pdl";
         if (!checkFileReadable(decayFile) || !checkFileReadable(pdlFile)) {
             std::cerr << " !!! EvtGen data files not found in: " << evtgenDir
-                      << " (expected DECAY.DEC and evt.pdl). Set EVTGEN_ROOT or CONDA_PREFIX. !!!"
+                      << " (expected DECAY.DEC and evt.pdl). Set EVTGEN_ROOT or activate the conda env. !!!"
                       << std::endl;
             return 1;
         }
@@ -468,7 +584,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Create output ROOT file.
-    TFile* outFile = new TFile(filename, "RECREATE");
+    TFile* outFile = new TFile(filename.c_str(), "RECREATE");
     if (!outFile || outFile->IsZombie()) {
         std::cerr << " !!! Failed to create output ROOT file: " << filename << std::endl;
         if (evtgen) delete evtgen;
@@ -534,8 +650,12 @@ int main(int argc, char* argv[]) {
     ddbar->Branch("ievt", &b_ievt, "ievt/I");
 
     // Begin event loop.
+    Long64_t nNextFailed = 0;  // pythia.next() failures (event skipped; normalization uses nAccepted)
     for (int iEvent = 0; iEvent < nevt; ++iEvent) {
-        if (!pythia.next()) continue;
+        if (!pythia.next()) {
+            ++nNextFailed;
+            continue;
+        }
 
         if (useEvtGen) {
             evtgen->decay();
@@ -581,13 +701,31 @@ int main(int argc, char* argv[]) {
             pythia.event.list(false, false);
         }
 
+        // Heavier-charm / b-hadron ancestry flags from the full ancestor lists. Computed
+        // before the classification because they drive the non-prompt guard below.
+        std::vector<std::pair<bool, bool>> is_cb_hadr_decay;
+        is_cb_hadr_decay.reserve(D0_indices.size());
+        for (std::size_t i = 0; i < D0_indices.size(); ++i) {
+            is_cb_hadr_decay.push_back(is_C_B_hadron_decay(ancestor_info[i], pythia));
+        }
+
         // Restrict parton-system lookup and production-vertex classification to each
         // D0's own charm-quark chain (full ancestor lists are kept for c/b-hadron flags).
+        // Non-prompt guard: B -> D0 X is an explicit hadron decay, so no charm quark of the
+        // D0's own lies between it and the b hadron; the first same-flavour c in its ancestry
+        // belongs to an unrelated string/shower. A b-hadron-descended D0 therefore gets an
+        // empty chain and parton_sys = -1, i.e. category 0. category, parton_sys1/2 and
+        // same_hard_scattering are defined for prompt D0s only.
         std::vector<std::vector<std::pair<int, int>>> charm_chains;
         charm_chains.reserve(D0_indices.size());
         std::vector<int> parton_systems;
         parton_systems.reserve(D0_indices.size());
         for (std::size_t i = 0; i < D0_indices.size(); ++i) {
+            if (is_cb_hadr_decay[i].second) {
+                charm_chains.emplace_back();
+                parton_systems.push_back(-1);
+                continue;
+            }
             const int target_q = (pythia.event[D0_indices[i]].id() > 0) ? 4 : -4;
             charm_chains.push_back(buildOwnCharmChain(ancestor_info[i], target_q, pythia));
             parton_systems.push_back(findPartonSystem(charm_chains.back(), target_q, pythia));
@@ -595,12 +733,6 @@ int main(int argc, char* argv[]) {
 
         // Categorize all D0-D0bar pairs.
         auto category_list = production_category(charm_chains, D0_indices, parton_systems, pythia);
-
-        std::vector<std::pair<bool, bool>> is_cb_hadr_decay;
-        is_cb_hadr_decay.reserve(D0_indices.size());
-        for (std::size_t i = 0; i < D0_indices.size(); ++i) {
-            is_cb_hadr_decay.push_back(is_C_B_hadron_decay(ancestor_info[i], pythia));
-        }
 
         for (std::size_t i = 0; i < D0_indices.size() - 1; ++i) {
             for (std::size_t j = i + 1; j < D0_indices.size(); ++j) {
@@ -705,13 +837,65 @@ int main(int argc, char* argv[]) {
     hRunInfo->SetBinContent(3, 1.0);
     hRunInfo->SetBinContent(4, eCM);
 
+    // Per-job provenance: exactly one entry per job, so hadd concatenates the job list
+    // (seeds, configuration, code version) instead of summing it like hRunInfo.
+    Int_t j_seed = seed;
+    Long64_t j_nevt = nevt;
+    Long64_t j_nTried = pythia.info.nTried();
+    Long64_t j_nAccepted = pythia.info.nAccepted();
+    Long64_t j_nFailed = nNextFailed;
+    Long64_t j_nPairs = ddbar->GetEntries();
+    Double_t j_sigmaGen = pythia.info.sigmaGen();
+    Double_t j_sigmaErr = pythia.info.sigmaErr();
+    Double_t j_eCM = eCM;
+    Double_t j_pTHatMin = pTHatMin;
+    Bool_t j_useEvtGen = useEvtGen ? kTRUE : kFALSE;
+    Double_t j_pythiaVersion = pythia.settings.parm("Pythia:versionNumber");
+    char j_process[64];
+    char j_tune[64];
+    char j_codeVersion[64];
+    std::snprintf(j_process, sizeof(j_process), "%s", phys_process.c_str());
+    std::snprintf(j_tune, sizeof(j_tune), "%s", tune.c_str());
+    std::snprintf(j_codeVersion, sizeof(j_codeVersion), "%s", GIT_VERSION);
+
+    TTree* jobinfo = new TTree("jobinfo", "Per-job configuration and provenance (one entry per job)");
+    jobinfo->Branch("seed", &j_seed, "seed/I");
+    jobinfo->Branch("nevt", &j_nevt, "nevt/L");
+    jobinfo->Branch("nTried", &j_nTried, "nTried/L");
+    jobinfo->Branch("nAccepted", &j_nAccepted, "nAccepted/L");
+    jobinfo->Branch("nFailed", &j_nFailed, "nFailed/L");
+    jobinfo->Branch("nPairs", &j_nPairs, "nPairs/L");
+    jobinfo->Branch("sigmaGen_mb", &j_sigmaGen, "sigmaGen_mb/D");
+    jobinfo->Branch("sigmaErr_mb", &j_sigmaErr, "sigmaErr_mb/D");
+    jobinfo->Branch("eCM_GeV", &j_eCM, "eCM_GeV/D");
+    jobinfo->Branch("pTHatMin_GeV", &j_pTHatMin, "pTHatMin_GeV/D");
+    jobinfo->Branch("useEvtGen", &j_useEvtGen, "useEvtGen/O");
+    jobinfo->Branch("process", j_process, "process/C");
+    jobinfo->Branch("tune", j_tune, "tune/C");
+    jobinfo->Branch("pythiaVersion", &j_pythiaVersion, "pythiaVersion/D");
+    jobinfo->Branch("codeVersion", j_codeVersion, "codeVersion/C");
+    // hadd keeps the first file's /C leaf length and truncates longer strings from later files
+    // when they are read back (e.g. a "-dirty" codeVersion suffix); pin it to the buffer size.
+    jobinfo->GetLeaf("process")->SetLen(static_cast<Int_t>(sizeof(j_process)));
+    jobinfo->GetLeaf("tune")->SetLen(static_cast<Int_t>(sizeof(j_tune)));
+    jobinfo->GetLeaf("codeVersion")->SetLen(static_cast<Int_t>(sizeof(j_codeVersion)));
+    jobinfo->Fill();
+
     outFile->cd();
-    ddbar->Write();
-    hRunInfo->Write();
+    const Int_t w1 = ddbar->Write("", TObject::kOverwrite);
+    const Int_t w2 = hRunInfo->Write("", TObject::kOverwrite);
+    const Int_t w3 = jobinfo->Write("", TObject::kOverwrite);
+    const bool writeErr =
+        (w1 <= 0 || w2 <= 0 || w3 <= 0 || outFile->TestBit(TFile::kWriteError) || outFile->IsZombie());
     outFile->Close();
+    const bool closeErr = outFile->TestBit(TFile::kWriteError);
     delete outFile;
 
     if (evtgen) delete evtgen;
+    if (writeErr || closeErr) {
+        std::cerr << " !!! Error writing output ROOT file (disk full or I/O error): " << filename << std::endl;
+        return 1;
+    }
     return 0;
 }
 

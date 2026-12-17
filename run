@@ -1,5 +1,55 @@
-export PYTHIA8DATA=/home/wxie/local_pkgs/anaconda3/envs/brian2/share/Pythia8/xmldoc
-./LcD0ratio o1.root 10000 1 true SoftQCD_Nondiff_ON CR2 >& out1&
-./LcD0ratio o2.root 10000 2 true HardQCD_ON CUETP8M1 >& out2&
-./LcD0ratio o3.root 10000 3 true HardQCD_ON Monash >& out3&
-./LcD0ratio o4.root 10000 4 true SoftQCD_Nondiff_ON CR0 >& out4&
+#!/usr/bin/env bash
+# Legacy Lambda_c workflow: four example LcD0ratio jobs run in parallel
+# (outputs o1..o4.root, logs out1..out4). Build first with: make LcD0ratio
+# The script waits for all jobs and exits non-zero if any job failed.
+# NOTE: with PYTHIA 8.312 the CR0/CR2 tunes crash about once per ~30k SoftQCD events
+# (stack overflow in ColourReconnection::addJunctionIndices); see README.txt.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
+
+if [[ -z "${PYTHIA8DATA:-}" && -n "${CONDA_PREFIX:-}" && -d "${CONDA_PREFIX}/share/Pythia8/xmldoc" ]]; then
+    export PYTHIA8DATA="${CONDA_PREFIX}/share/Pythia8/xmldoc"
+fi
+
+if [[ -z "${EVTGEN_ROOT:-}" && -n "${CONDA_PREFIX:-}" && -d "${CONDA_PREFIX}/share/EvtGen" ]]; then
+    export EVTGEN_ROOT="${CONDA_PREFIX}/share/EvtGen"
+fi
+
+if [[ ! -x ./LcD0ratio ]]; then
+    echo "Error: ./LcD0ratio not found; build it first with: make LcD0ratio" >&2
+    exit 1
+fi
+
+# Arguments: outfile nevt seed useEvtGen phys_process tune [eCM in GeV, default 5020]
+pids=()
+cleanup_on_signal() {
+    echo "Interrupted; terminating ${#pids[@]} running LcD0ratio job(s)..." >&2
+    if (( ${#pids[@]} > 0 )); then kill "${pids[@]}" 2>/dev/null || true; fi
+    exit 130
+}
+trap cleanup_on_signal INT TERM
+./LcD0ratio o1.root 10000 1 true SoftQCD_Nondiff_ON CR2 > out1 2>&1 & pids+=($!)
+./LcD0ratio o2.root 10000 2 true HardQCD_ON CUETP8M1 > out2 2>&1 & pids+=($!)
+./LcD0ratio o3.root 10000 3 true HardQCD_ON Monash > out3 2>&1 & pids+=($!)
+./LcD0ratio o4.root 10000 4 true SoftQCD_Nondiff_ON CR0 > out4 2>&1 & pids+=($!)
+echo "Started ${#pids[@]} LcD0ratio jobs (logs out1..out${#pids[@]}); waiting ..."
+
+nfail=0
+for i in "${!pids[@]}"; do
+    n=$((i + 1))
+    if wait "${pids[$i]}"; then
+        echo "job ${n} done
+trap - INT TERM: o${n}.root"
+    else
+        echo "job ${n} FAILED (exit code $?), see out${n}" >&2
+        nfail=$((nfail + 1))
+    fi
+done
+trap - INT TERM
+
+if (( nfail > 0 )); then
+    echo "${nfail} of ${#pids[@]} jobs failed" >&2
+    exit 1
+fi

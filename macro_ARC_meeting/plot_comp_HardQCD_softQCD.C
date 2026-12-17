@@ -1,11 +1,17 @@
 {
-  TFile f1("root_file/cross_CUETP8M1_HardQCD_ON_5B_EvtGen.root");
-  TFile f2("root_file/cross_CUETP8M1_soft_nonDiffractive_ON_1B_EvtGen.root");
-  //TFile f3("/mnt/c/Users/puppy/Desktop/HIN-21-004/Rui_ana_code/B2Lc_Pythia/root_file/abs_y_7/cross_B2Lc_CUETP8M1_HardQCD_ON.root");
-  //TFile f4("/mnt/c/Users/puppy/Desktop/HIN-21-004/Rui_ana_code/B2Lc_Pythia/root_file/abs_y_2/cross_B2Lc_CUETP8M1_HardQCD_ON.root");
+  const char* rf = gSystem->AccessPathName("root_file") ? "../root_file" : "root_file";
+  const char* fg = gSystem->AccessPathName("macro_ARC_meeting/figure") ? "figure" : "macro_ARC_meeting/figure";
+  gSystem->mkdir(fg, kTRUE);
 
-  TH1F* hB_hard = (TH1F*)f1.Get("hB")->Clone("hB_hard");
-  TH1F* hB_soft= (TH1F*)f2.Get("hB")->Clone("hB_soft");
+  TFile f1(TString::Format("%s/cross_CUETP8M1_HardQCD_ON_5B_EvtGen.root", rf));
+  TFile f2(TString::Format("%s/cross_CUETP8M1_soft_nonDiffractive_ON_1B_EvtGen.root", rf));
+  if (f1.IsZombie() || f2.IsZombie()) return;
+
+  TH1* hB_hard = dynamic_cast<TH1*>(f1.Get("hB"));
+  TH1* hB_soft = dynamic_cast<TH1*>(f2.Get("hB"));
+  if (!hB_hard || !hB_soft) return;
+  hB_hard = static_cast<TH1*>(hB_hard->Clone("hB_hard"));
+  hB_soft = static_cast<TH1*>(hB_soft->Clone("hB_soft"));
 
   hB_hard->SetLineColor(1);
   hB_soft->SetLineColor(2);
@@ -18,5 +24,5 @@
   hB_hard->Draw("");
   hB_soft->Draw("same");
 
-  c1->SaveAs("figure/HardQCD_softQCD.gif");
+  c1->SaveAs(TString::Format("%s/HardQCD_softQCD.gif", fg));
 }

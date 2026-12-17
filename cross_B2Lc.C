@@ -1,27 +1,43 @@
 #include "common.h"
 
 //
-void cross_B2Lc()
+void cross_B2Lc(
+    const char* infile = "/depot/cms/users/wxie/B2Lc/CR2_soft_nonDiffractive_ON_1B_EvtGen_wD0/tot.root",
+    const char* outfile = "root_file/cross_CR2_soft_nonDiffractive_ON_1B_EvtGen_wD0.root"
+)
 {
     //---------------------------------------------------------------------------------------
-    // Note: when switch files, need to update the N_pp and sig_pp in common.h correspondingly 
+    // Note: when switching files, update N_pp and sig_pp in common.h correspondingly
     //---------------------------------------------------------------------------------------
-    string infile = "/depot/cms/users/wxie/B2Lc/CR2_soft_nonDiffractive_ON_1B_EvtGen_wD0/tot.root";
-    string outfile = "root_file/cross_CR2_soft_nonDiffractive_ON_1B_EvtGen_wD0.root";
+    TFile *f_in = TFile::Open(infile, "READ");
+    if (!f_in || f_in->IsZombie()) {
+        std::cerr << "cross_B2Lc: cannot open input file: " << infile << std::endl;
+        delete f_in;
+        return;
+    }
 
-    TFile *f_in = new TFile(infile.c_str());
+    auto getNtuple = [&](const char* name) -> TNtuple* {
+        TNtuple* nt = dynamic_cast<TNtuple*>(f_in->Get(name));
+        if (!nt) std::cerr << "cross_B2Lc: missing TNtuple '" << name << "' in " << infile << std::endl;
+        return nt;
+    };
+    TNtuple* Lc = getNtuple("Lc");
+    TNtuple* B2Lc = getNtuple("B2Lc");
+    TNtuple* B = getNtuple("B");
+    TNtuple* D0 = getNtuple("D0");
+    TNtuple* B2D0 = getNtuple("B2D0");
+    if (!Lc || !B2Lc || !B || !D0 || !B2D0) {
+        f_in->Close();
+        delete f_in;
+        return;
+    }
 
-    TNtuple* Lc = (TNtuple*)f_in->Get("Lc")->Clone("Lc");
-    TNtuple* B2Lc = (TNtuple*)f_in->Get("B2Lc")->Clone("B2Lc");
-    TNtuple* B = (TNtuple*)f_in->Get("B")->Clone("B");
-    TNtuple* D0 = (TNtuple*)f_in->Get("D0")->Clone("D0");
-    TNtuple* B2D0 = (TNtuple*)f_in->Get("B2D0")->Clone("B2D0");
-
-    TH1 *hLc = new TH1D("hLc","incl. Lc", nbins, bin_edge);
-    TH1 *hB2Lc = new TH1D("hB2Lc","B->Lc", nbins, bin_edge);
-    TH1 *hB = new TH1D("hB","incl. B-hadron", 400, 0, 100);
-    TH1 *hD0 = new TH1D("hD0","incl. D0", nbins, bin_edge);
-    TH1 *hB2D0 = new TH1D("hB2D0","B->D0", nbins, bin_edge);
+    gROOT->cd();
+    TH1D *hLc = new TH1D("hLc","incl. Lc", nbins, bin_edge);
+    TH1D *hB2Lc = new TH1D("hB2Lc","B->Lc", nbins, bin_edge);
+    TH1D *hB = new TH1D("hB","incl. B-hadron", 400, 0, 100);
+    TH1D *hD0 = new TH1D("hD0","incl. D0", nbins, bin_edge);
+    TH1D *hB2D0 = new TH1D("hB2D0","B->D0", nbins, bin_edge);
     hLc->Sumw2();
     hB2Lc->Sumw2();
     hB->Sumw2();
@@ -40,16 +56,28 @@ void cross_B2Lc()
     divideBinWidth(hB2D0);
     divideBinWidth(hD0);
 
-    hB->Scale(1/(lum*2)); 
+    hB->Scale(1/(lum*2));
     hB2Lc->Scale(1/(lum*2));
     hLc->Scale(1/(lum*2));
     hB2D0->Scale(1/(lum*2));
     hD0->Scale(1/(lum*2));
 
-    TFile *f_out = new TFile(outfile.c_str(), "recreate");
-    hB2Lc->Write();
-    hLc->Write();
-    hB2D0->Write();
-    hD0->Write();
-    hB->Write();
+    TFile *f_out = TFile::Open(outfile, "RECREATE");
+    if (!f_out || f_out->IsZombie()) {
+        std::cerr << "cross_B2Lc: cannot create output file: " << outfile << std::endl;
+        delete f_out;
+        f_in->Close();
+        delete f_in;
+        return;
+    }
+    f_out->cd();
+    hB2Lc->Write("", TObject::kOverwrite);
+    hLc->Write("", TObject::kOverwrite);
+    hB2D0->Write("", TObject::kOverwrite);
+    hD0->Write("", TObject::kOverwrite);
+    hB->Write("", TObject::kOverwrite);
+    f_out->Close();
+    delete f_out;
+    f_in->Close();
+    delete f_in;
 }

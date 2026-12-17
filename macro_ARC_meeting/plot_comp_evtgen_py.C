@@ -1,9 +1,17 @@
 {
-  TFile f1("root_file/cross_CR2_soft_nonDiffractive_ON_1B_PY.root");
-  TFile f2("root_file/cross_CR2_soft_nonDiffractive_ON_1B_EvtGen.root");
+  const char* rf = gSystem->AccessPathName("root_file") ? "../root_file" : "root_file";
+  const char* fg = gSystem->AccessPathName("macro_ARC_meeting/figure") ? "figure" : "macro_ARC_meeting/figure";
+  gSystem->mkdir(fg, kTRUE);
 
-  TH1F* hB2Lc_py = (TH1F*)f1.Get("hB2Lc")->Clone("hB2Lc_py");
-  TH1F* hB2Lc_evtg = (TH1F*)f2.Get("hB2Lc")->Clone("hB2Lc_evtg");
+  TFile f1(TString::Format("%s/cross_CR2_soft_nonDiffractive_ON_1B_PY.root", rf));
+  TFile f2(TString::Format("%s/cross_CR2_soft_nonDiffractive_ON_1B_EvtGen.root", rf));
+  if (f1.IsZombie() || f2.IsZombie()) return;
+
+  TH1* hB2Lc_py = dynamic_cast<TH1*>(f1.Get("hB2Lc"));
+  TH1* hB2Lc_evtg = dynamic_cast<TH1*>(f2.Get("hB2Lc"));
+  if (!hB2Lc_py || !hB2Lc_evtg) return;
+  hB2Lc_py = static_cast<TH1*>(hB2Lc_py->Clone("hB2Lc_py"));
+  hB2Lc_evtg = static_cast<TH1*>(hB2Lc_evtg->Clone("hB2Lc_evtg"));
 
   hB2Lc_py->SetLineColor(1);
   hB2Lc_evtg->SetLineColor(2);
@@ -19,9 +27,9 @@
   hB2Lc_evtg->Draw("same");
 
   c1->cd(2);
-  TH1F* ratio = (TH1F*)hB2Lc_evtg->Clone("ratio");
+  TH1* ratio = static_cast<TH1*>(hB2Lc_evtg->Clone("ratio"));
   ratio->Divide(hB2Lc_py);
   ratio->Draw();
 
-  c1->SaveAs("figure/evtgen_py.gif");
+  c1->SaveAs(TString::Format("%s/evtgen_py.gif", fg));
 }

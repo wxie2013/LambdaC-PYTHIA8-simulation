@@ -29,8 +29,8 @@ ifeq ($(GZIP_USE),true)
 endif
 
 # Check distribution (use local version first, then installed version).
-CXX_COMMON:=-I$(PREFIX_INCLUDE) $(CXX_COMMON)
-CXX_COMMON+= -L$(PREFIX_LIB) -Wl,-rpath,$(PREFIX_LIB) -lpythia8 -ldl 
+override CXX_COMMON:=-I$(PREFIX_INCLUDE) $(CXX_COMMON)
+override CXX_COMMON+= -L$(PREFIX_LIB) -Wl,-rpath,$(PREFIX_LIB) -lpythia8 -ldl 
 
 ################################################################################
 # RULES: Definition of the rules used to build the PYTHIA examples.
@@ -38,7 +38,7 @@ CXX_COMMON+= -L$(PREFIX_LIB) -Wl,-rpath,$(PREFIX_LIB) -lpythia8 -ldl
 
 # Rules without physical targets (secondary expansion for specific rules).
 .SECONDEXPANSION:
-.PHONY: all clean
+.PHONY: all clean FORCE_VERSION_CHECK
 
 # All targets (no default behavior).
 all:
@@ -49,26 +49,46 @@ Makefile.inc:
 	$(error Error: PYTHIA must be configured, please run "./configure"\
                 in the top PYTHIA directory)
 
-# PYTHIA libraries.
+# PYTHIA libraries (provided by the conda env, see Makefile.inc).
 $(PREFIX_LIB)/libpythia8.a :
-	$(error Error: PYTHIA must be built, please run "make"\
-                in the top PYTHIA directory)
+	$(error Error: $@ not found. Activate the conda env with PYTHIA 8.3, EvtGen and ROOT (e.g. "conda activate brian2") or run "make PY_HOME=/path/to/env")
 
 # Examples without external dependencies.
 main% : main%.cc $(PREFIX_LIB)/libpythia8.a
 	$(CXX) $< -o $@ $(CXX_COMMON) $(GZIP_INC) $(GZIP_FLAGS)
 
-LcD0ratio: LcD0ratio.C $(PREFIX_LIB)/libpythia8.a
-	$(CXX) $< -o $@ -w  -I$(PREFIX_INCLUDE) -I$(ROOT_INCLUDE) $(CXX_COMMON)  $(EVTGEN_INCLUDE) \
-		`$(ROOT_BIN)/root-config --cflags`\
-		-Wl,-rpath,$(ROOT_LIB) `$(ROOT_BIN)/root-config --glibs` \
-		-DEVTGEN_PYTHIA -DEVTGEN_EXTERNAL $(EVTGEN_LIB)
+# Short git hash of HEAD, plus "-dirty" if the given source differs from HEAD.
+# Embedded in the binary (DDbar writes it to the jobinfo tree as codeVersion).
+# Stored in .<target>.version (updated only when the string changes) so `make DDbar`
+# automatically rebuilds after `git commit` or branch switches without `make clean`.
+git_version = $(shell if v=$$(git rev-parse --short=10 HEAD 2>/dev/null); then \
+                git diff --quiet HEAD -- $(1) 2>/dev/null || v="$$v-dirty"; \
+              else v=unknown; fi; echo "$$v")
 
-DDbar: DDbar.C $(PREFIX_LIB)/libpythia8.a
-	$(CXX) $< -o $@ -w  -I$(PREFIX_INCLUDE) -I$(ROOT_INCLUDE) $(CXX_COMMON)  $(EVTGEN_INCLUDE) \
-		`$(ROOT_BIN)/root-config --cflags`\
-		-Wl,-rpath,$(ROOT_LIB) `$(ROOT_BIN)/root-config --glibs` \
-		-DEVTGEN_PYTHIA -DEVTGEN_EXTERNAL $(EVTGEN_LIB)
+.LcD0ratio.version: FORCE_VERSION_CHECK
+	@v='$(call git_version,LcD0ratio.C)'; \
+	if [ ! -f $@ ] || [ "$$(cat $@)" != "$$v" ]; then printf '%s\n' "$$v" > $@; fi
+
+.DDbar.version: FORCE_VERSION_CHECK
+	@v='$(call git_version,DDbar.C)'; \
+	if [ ! -f $@ ] || [ "$$(cat $@)" != "$$v" ]; then printf '%s\n' "$$v" > $@; fi
+
+# Recipe shared by the PYTHIA + EvtGen + ROOT programs. BUILD_ENV_PREFIX is the env the
+# binary is linked against; DDbar.C uses it as the last-resort EvtGen data location.
+define BUILD_PYTHIA_ROOT
+	@test -n "$(ROOT_CONFIG)" || { echo "Error: root-config not found in $(PY_HOME)/bin or on PATH." >&2; exit 1; }
+	$(CXX) $< -o $@ -I$(PREFIX_INCLUDE) -I$(ROOT_INCLUDE) $(CXX_COMMON) $(EVTGEN_INCLUDE) \
+		`$(ROOT_CONFIG) --cflags` \
+		-Wl,-rpath,$(ROOT_LIB) `$(ROOT_CONFIG) --glibs` \
+		-DEVTGEN_PYTHIA -DEVTGEN_EXTERNAL $(EVTGEN_LIB) \
+		-DBUILD_ENV_PREFIX='"$(PY_HOME)"' -DGIT_VERSION='"$(call git_version,$<)"'
+endef
+
+LcD0ratio: LcD0ratio.C Makefile Makefile.inc $(PREFIX_LIB)/libpythia8.a .LcD0ratio.version
+	$(BUILD_PYTHIA_ROOT)
+
+DDbar: DDbar.C Makefile Makefile.inc $(PREFIX_LIB)/libpythia8.a .DDbar.version
+	$(BUILD_PYTHIA_ROOT)
 
 # Internally used tests, without external dependencies.
 test% : test%.cc $(PREFIX_LIB)/libpythia8.a
@@ -76,5 +96,6 @@ test% : test%.cc $(PREFIX_LIB)/libpythia8.a
 
 # Clean.
 clean:
-	rm -f LcD0ratio DDbar; rm -f *.dat;\
-	rm -f *~; rm -f \#*; rm -f core*; rm -f *Dct.*; rm -f *.so;
+	rm -f LcD0ratio DDbar .LcD0ratio.version .DDbar.version; rm -f *.dat;\
+	rm -f *~; rm -f \#*; rm -f core*; rm -f *Dct.*; rm -f *.so;\
+	rm -f *_C.d *_C_ACLiC_dict_rdict.pcm;

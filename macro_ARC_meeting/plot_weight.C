@@ -1,9 +1,17 @@
 {
-  TFile f1("root_file/inc_bhadron_weight_CR2_soft_nonDiffractive_ON_1B_EvtGen.root");
-  TFile f2("root_file/inc_bhadron_weight_CUETP8M1_HardQCD_ON_5B_EvtGen.root");
+  const char* rf = gSystem->AccessPathName("root_file") ? "../root_file" : "root_file";
+  const char* fg = gSystem->AccessPathName("macro_ARC_meeting/figure") ? "figure" : "macro_ARC_meeting/figure";
+  gSystem->mkdir(fg, kTRUE);
 
-  TH1F* hweight_cr2 = (TH1F*)f1.Get("hweight")->Clone("hweight_cr2");
-  TH1F* hweight_cuet = (TH1F*)f2.Get("hweight")->Clone("hweight_cuet");
+  TFile f1(TString::Format("%s/inc_bhadron_weight_CR2_soft_nonDiffractive_ON_1B_EvtGen.root", rf));
+  TFile f2(TString::Format("%s/inc_bhadron_weight_CUETP8M1_HardQCD_ON_5B_EvtGen.root", rf));
+  if (f1.IsZombie() || f2.IsZombie()) return;
+
+  TH1* hweight_cr2 = dynamic_cast<TH1*>(f1.Get("hweight"));
+  TH1* hweight_cuet = dynamic_cast<TH1*>(f2.Get("hweight"));
+  if (!hweight_cr2 || !hweight_cuet) return;
+  hweight_cr2 = static_cast<TH1*>(hweight_cr2->Clone("hweight_cr2"));
+  hweight_cuet = static_cast<TH1*>(hweight_cuet->Clone("hweight_cuet"));
 
   hweight_cr2->SetLineColor(2);
   hweight_cuet->SetLineColor(1);
@@ -19,6 +27,5 @@
   hweight_cuet->Draw("same");
   hweight_cr2->Draw("same");
 
-
-  c1->SaveAs("figure/weight.gif");
+  c1->SaveAs(TString::Format("%s/weight.gif", fg));
 }

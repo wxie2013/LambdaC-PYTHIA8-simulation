@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
+
 if [[ -z "${PYTHIA8DATA:-}" && -n "${CONDA_PREFIX:-}" && -d "${CONDA_PREFIX}/share/Pythia8/xmldoc" ]]; then
     export PYTHIA8DATA="${CONDA_PREFIX}/share/Pythia8/xmldoc"
 fi
@@ -9,8 +12,10 @@ if [[ -z "${EVTGEN_ROOT:-}" && -n "${CONDA_PREFIX:-}" && -d "${CONDA_PREFIX}/sha
     export EVTGEN_ROOT="${CONDA_PREFIX}/share/EvtGen"
 fi
 
-# Arguments: outfile nevt seed useEvtGen phys_process tune debug eCM [pTHatMin]
-# Default tune is Monash for reliable local testing (alternatives: CR2, CR0, CUETP8M1).
+# Arguments: outfile nevt seed useEvtGen phys_process tune debug [eCM] [pTHatMin]
+# Quick local test with Monash. Production uses CP5 (see run_DDbar_parallel.sh / slum_sub_ddbar.py);
+# other tunes: CR0, CUETP8M1, and CR2 (CR0/CR2 crash about once per 30k SoftQCD events
+# in PYTHIA 8.312: infinite recursion in ColourReconnection::addJunctionIndices).
 ./DDbar oo.root 50000 3 false SoftQCD_Nondiff_ON Monash false 5360
 
 echo "Done generating oo.root. To calculate delta_phi and xT distributions, run:"
