@@ -1,0 +1,27 @@
+# Compiled executables
+DDbar
+LcD0ratio
+main[0-9][0-9]
+test[0-9][0-9]
+
+# Build artifacts
+*.o
+*.so
+*.d
+*.pcm
+*Dct.*
+*.dat
+core*
+*~
+\#*
+
+# Temporary local simulation outputs & logs
+oo.root
+o[0-9]*.root
+test_*.root
+out[0-9]*
+*.log
+figures/
+test_figures/
+output/
+root_file/DDbar_*.root

@@ -42,7 +42,7 @@ CXX_COMMON+= -L$(PREFIX_LIB) -Wl,-rpath,$(PREFIX_LIB) -lpythia8 -ldl
 
 # All targets (no default behavior).
 all:
-	@echo "Usage: make mainXX"
+	@echo "Usage: make DDbar  |  make LcD0ratio  |  make mainXX"
 
 # The Makefile configuration.
 Makefile.inc:

@@ -1,1 +1,17 @@
-./DDbar oo.root 10000 3 true HardQCD_ON Monash True
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -z "${PYTHIA8DATA:-}" && -n "${CONDA_PREFIX:-}" && -d "${CONDA_PREFIX}/share/Pythia8/xmldoc" ]]; then
+    export PYTHIA8DATA="${CONDA_PREFIX}/share/Pythia8/xmldoc"
+fi
+
+if [[ -z "${EVTGEN_ROOT:-}" && -n "${CONDA_PREFIX:-}" && -d "${CONDA_PREFIX}/share/EvtGen" ]]; then
+    export EVTGEN_ROOT="${CONDA_PREFIX}/share/EvtGen"
+fi
+
+# Arguments: outfile nevt seed useEvtGen phys_process tune debug eCM [pTHatMin]
+# Default tune is Monash for reliable local testing (alternatives: CR2, CR0, CUETP8M1).
+./DDbar oo.root 50000 3 false SoftQCD_Nondiff_ON Monash false 5360
+
+echo "Done generating oo.root. To calculate delta_phi and xT distributions, run:"
+echo "  root -l -b -q 'analyze_DDbar.C(\"oo.root\", \"root_file/DDbar_dphi_xT.root\")'"
