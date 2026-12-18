@@ -1,7 +1,8 @@
 // analyze_DDbar_pTgroups.C
-// Same-scattering / scattering-origin D0-D0bar delta_phi and xT distributions, per accepted
-// event, for a list of (pT,lead, pT,sub) threshold groups, from TTree "ddbar" written by DDbar.C.
-// Needs ddbar_ana_common.h (shared helpers) in the same directory.
+// Same-scattering / scattering-origin D0-D0bar delta_phi and xT distributions (per accepted event
+// and differential cross section dsigma/dX), for a list of (pT,lead, pT,sub) threshold groups,
+// from TTree "ddbar" written by DDbar.C. Needs ddbar_ana_common.h (shared helpers) in the same
+// directory.
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -40,6 +41,36 @@ struct PtGroupSpec {
     std::string label;
 };
 
+// Set of derived differential distributions for one pT group: either per-event yields
+// (1/N_evt) dN/dX (`pe`) or differential cross sections dsigma/dX (`xs`, in ub/rad or ub).
+struct DerivedSet {
+    TH1D* dphi_os = nullptr;
+    TH1D* dphi_corr = nullptr;
+    TH1D* dphi_ss = nullptr;
+    TH1D* dphi_sub = nullptr;
+    TH1D* dphi_cat0 = nullptr;
+    TH1D* dphi_cat1 = nullptr;
+    TH1D* dphi_cat2 = nullptr;
+    TH1D* dphi_cat3 = nullptr;
+    TH1D* dphi_mpi = nullptr;
+    TH1D* dphi_diff = nullptr;
+    TH1D* dphi_samesys = nullptr;
+    TH1D* dphi_other = nullptr;
+
+    TH1D* xT_os = nullptr;
+    TH1D* xT_corr = nullptr;
+    TH1D* xT_ss = nullptr;
+    TH1D* xT_sub = nullptr;
+    TH1D* xT_cat0 = nullptr;
+    TH1D* xT_cat1 = nullptr;
+    TH1D* xT_cat2 = nullptr;
+    TH1D* xT_cat3 = nullptr;
+    TH1D* xT_mpi = nullptr;
+    TH1D* xT_diff = nullptr;
+    TH1D* xT_samesys = nullptr;
+    TH1D* xT_other = nullptr;
+};
+
 struct GroupHists {
     TH1D* dphi_os = nullptr;
     TH1D* dphi_corr = nullptr;
@@ -72,33 +103,14 @@ struct GroupHists {
     TH1D* xT_samesys = nullptr;
     TH1D* xT_other = nullptr;
 
-    // Derived per-event densities (1/Nevt) dN/dX
-    TH1D* dphi_os_pe = nullptr;
-    TH1D* dphi_corr_pe = nullptr;
-    TH1D* dphi_ss_pe = nullptr;
-    TH1D* dphi_sub_pe = nullptr;
-    TH1D* dphi_cat0_pe = nullptr;
-    TH1D* dphi_cat1_pe = nullptr;
-    TH1D* dphi_cat2_pe = nullptr;
-    TH1D* dphi_cat3_pe = nullptr;
-    TH1D* dphi_mpi_pe = nullptr;
-    TH1D* dphi_diff_pe = nullptr;
-    TH1D* dphi_samesys_pe = nullptr;
-    TH1D* dphi_other_pe = nullptr;
-
-    TH1D* xT_os_pe = nullptr;
-    TH1D* xT_corr_pe = nullptr;
-    TH1D* xT_ss_pe = nullptr;
-    TH1D* xT_sub_pe = nullptr;
-    TH1D* xT_cat0_pe = nullptr;
-    TH1D* xT_cat1_pe = nullptr;
-    TH1D* xT_cat2_pe = nullptr;
-    TH1D* xT_cat3_pe = nullptr;
-    TH1D* xT_mpi_pe = nullptr;
-    TH1D* xT_diff_pe = nullptr;
-    TH1D* xT_samesys_pe = nullptr;
-    TH1D* xT_other_pe = nullptr;
+    DerivedSet pe;  // (1/N_evt) dN/dX
+    DerivedSet xs;  // dsigma/dX [ub/rad or ub], populated when luminosity is available
 };
+
+inline const char* yAxisTitle(bool isDphi, bool isXsec) {
+    if (isXsec) return isDphi ? "d#sigma/d#Delta#phi [#mub/rad]" : "d#sigma/dx_{T} [#mub]";
+    return isDphi ? "(1/N_{evt}) dN/d#Delta#phi [rad^{-1}]" : "(1/N_{evt}) dN/dx_{T}";
+}
 
 // Default (pT,lead, pT,sub) groups in GeV/c, in the pt_groups string format "lead:sub,...".
 const char* defaultPtGroups() { return "3:3,6:3,5:1,5:2,5:3,10:1,10:2,10:3"; }
@@ -201,7 +213,8 @@ void drawGridCanvas(
     float y_max,
     const std::string& out_base,
     float trk_eta_max,
-    float trk_pt_min
+    float trk_pt_min,
+    bool isXsec = false
 ) {
     int nx = 4, ny = 2;
     gridLayout(groups.size(), nx, ny);
@@ -218,11 +231,12 @@ void drawGridCanvas(
         gPad->SetTopMargin(0.12);
         gPad->SetBottomMargin(0.14);
 
-        TH1D* h_tot = isDphi ? gh[g].dphi_corr_pe : gh[g].xT_corr_pe;
-        TH1D* h_c1  = isDphi ? gh[g].dphi_cat1_pe : gh[g].xT_cat1_pe;
-        TH1D* h_c2  = isDphi ? gh[g].dphi_cat2_pe : gh[g].xT_cat2_pe;
-        TH1D* h_c3  = isDphi ? gh[g].dphi_cat3_pe : gh[g].xT_cat3_pe;
-        TH1D* h_sub = isDphi ? gh[g].dphi_sub_pe  : gh[g].xT_sub_pe;
+        const DerivedSet& ds = isXsec ? gh[g].xs : gh[g].pe;
+        TH1D* h_tot = isDphi ? ds.dphi_corr : ds.xT_corr;
+        TH1D* h_c1  = isDphi ? ds.dphi_cat1 : ds.xT_cat1;
+        TH1D* h_c2  = isDphi ? ds.dphi_cat2 : ds.xT_cat2;
+        TH1D* h_c3  = isDphi ? ds.dphi_cat3 : ds.xT_cat3;
+        TH1D* h_sub = isDphi ? ds.dphi_sub  : ds.xT_sub;
 
         styleHist(h_tot, kBlack, 20, 1, 2, 0.75);
         styleHist(h_c1, kRed + 1, 21, 1, 2, 0.70);
@@ -248,7 +262,7 @@ void drawGridCanvas(
         frame->SetDirectory(nullptr);
         frame->SetTitle("");
         frame->GetXaxis()->SetTitle(isDphi ? "#Delta#phi [rad]" : "x_{T} = p_{T,sub} / p_{T,lead}");
-        frame->GetYaxis()->SetTitle(isDphi ? "(1/N_{evt}) dN/d#Delta#phi [rad^{-1}]" : "(1/N_{evt}) dN/dx_{T}");
+        frame->GetYaxis()->SetTitle(yAxisTitle(isDphi, isXsec));
         frame->GetXaxis()->SetTitleSize(0.052);
         frame->GetYaxis()->SetTitleSize(0.048);
         frame->GetXaxis()->SetLabelSize(0.045);
@@ -308,7 +322,8 @@ void drawScatteringGridCanvas(
     float y_max,
     const std::string& out_base,
     float trk_eta_max,
-    float trk_pt_min
+    float trk_pt_min,
+    bool isXsec = false
 ) {
     int nx = 4, ny = 2;
     gridLayout(groups.size(), nx, ny);
@@ -325,12 +340,13 @@ void drawScatteringGridCanvas(
         gPad->SetTopMargin(0.12);
         gPad->SetBottomMargin(0.14);
 
-        TH1D* h_all   = isDphi ? gh[g].dphi_os_pe    : gh[g].xT_os_pe;
-        TH1D* h_same  = isDphi ? gh[g].dphi_corr_pe  : gh[g].xT_corr_pe;
-        TH1D* h_mpi   = isDphi ? gh[g].dphi_mpi_pe   : gh[g].xT_mpi_pe;
-        TH1D* h_diff  = isDphi ? gh[g].dphi_diff_pe  : gh[g].xT_diff_pe;
-        TH1D* h_ssys  = isDphi ? gh[g].dphi_samesys_pe : gh[g].xT_samesys_pe;
-        TH1D* h_other = isDphi ? gh[g].dphi_other_pe : gh[g].xT_other_pe;
+        const DerivedSet& ds = isXsec ? gh[g].xs : gh[g].pe;
+        TH1D* h_all   = isDphi ? ds.dphi_os      : ds.xT_os;
+        TH1D* h_same  = isDphi ? ds.dphi_corr    : ds.xT_corr;
+        TH1D* h_mpi   = isDphi ? ds.dphi_mpi     : ds.xT_mpi;
+        TH1D* h_diff  = isDphi ? ds.dphi_diff    : ds.xT_diff;
+        TH1D* h_ssys  = isDphi ? ds.dphi_samesys : ds.xT_samesys;
+        TH1D* h_other = isDphi ? ds.dphi_other   : ds.xT_other;
 
         styleHist(h_all, kBlack, 20, 1, 2, 0.75);
         styleHist(h_same, kRed + 1, 21, 1, 2, 0.70);
@@ -346,7 +362,7 @@ void drawScatteringGridCanvas(
         frame->SetDirectory(nullptr);
         frame->SetTitle("");
         frame->GetXaxis()->SetTitle(isDphi ? "#Delta#phi [rad]" : "x_{T} = p_{T,sub} / p_{T,lead}");
-        frame->GetYaxis()->SetTitle(isDphi ? "(1/N_{evt}) dN/d#Delta#phi [rad^{-1}]" : "(1/N_{evt}) dN/dx_{T}");
+        frame->GetYaxis()->SetTitle(yAxisTitle(isDphi, isXsec));
         frame->GetXaxis()->SetTitleSize(0.052);
         frame->GetYaxis()->SetTitleSize(0.048);
         frame->GetXaxis()->SetLabelSize(0.045);
@@ -409,7 +425,8 @@ void drawOverlayCanvas(
     const std::string& out_base,
     int which,
     float trk_eta_max,
-    float trk_pt_min
+    float trk_pt_min,
+    bool isXsec = false
 ) {
     TCanvas* c = new TCanvas(cname, ctitle, 900, 680);
     c->SetLeftMargin(0.14);
@@ -429,8 +446,9 @@ void drawOverlayCanvas(
     double ymax = 0.0;
     int nNegShown = 0;
     for (std::size_t g = 0; g < groups.size(); ++g) {
-        TH1D* src = (which == 1) ? (isDphi ? gh[g].dphi_diff_pe : gh[g].xT_diff_pe)
-                                 : (isDphi ? gh[g].dphi_corr_pe : gh[g].xT_corr_pe);
+        const DerivedSet& ds = isXsec ? gh[g].xs : gh[g].pe;
+        TH1D* src = (which == 1) ? (isDphi ? ds.dphi_diff : ds.xT_diff)
+                                 : (isDphi ? ds.dphi_corr : ds.xT_corr);
         // Log-scale DISPLAY copy: negative bins (if any) are emptied and reported instead of
         // being dropped silently; the histograms written to the output file are untouched.
         int nNeg = 0;
@@ -445,7 +463,7 @@ void drawOverlayCanvas(
         curves.push_back(h);
     }
 
-    const double ymin = std::max(findPositiveMin(curves) * 0.4, 1e-9);
+    const double ymin = std::max(findPositiveMin(curves) * 0.4, 1e-12);
     if (ymax <= ymin) ymax = ymin * 100.0;
     const int nLegRows = static_cast<int>((groups.size() + 3) / 4);
     const double headroom = std::max(16.0, std::pow(16.0, 0.5 * nLegRows));  // 16 for <= 8 groups
@@ -454,7 +472,7 @@ void drawOverlayCanvas(
     frame->SetDirectory(nullptr);
     frame->SetTitle("");
     frame->GetXaxis()->SetTitle(isDphi ? "#Delta#phi [rad]" : "x_{T} = p_{T,subleading} / p_{T,leading}");
-    frame->GetYaxis()->SetTitle(isDphi ? "(1/N_{evt}) dN/d#Delta#phi [rad^{-1}]" : "(1/N_{evt}) dN/dx_{T}");
+    frame->GetYaxis()->SetTitle(yAxisTitle(isDphi, isXsec));
     frame->GetXaxis()->SetTitleSize(0.045);
     frame->GetYaxis()->SetTitleSize(0.045);
     frame->GetYaxis()->SetTitleOffset(1.35);
@@ -583,6 +601,8 @@ void analyze_DDbar_pTgroups(
     const double nJobs = ri.nJobs;
     const double sigmaGen_mb = ri.sigmaGen_mb;
     const double eCM_GeV = ri.eCM_GeV;
+    const bool has_lumi = ri.hasLumi();
+    const double L_ub_inv = ri.lumiInvUb();  // nAccepted / (sigmaGen [mb] * 1e3) [ub^-1]
     if (nAccepted <= 0.0) {
         std::cerr << "Error: invalid nAccepted (" << nAccepted << ") in hRunInfo/jobinfo" << std::endl;
         f_in->Close();
@@ -768,8 +788,39 @@ void analyze_DDbar_pTgroups(
         }
     }
 
-    // Build OS - SS and (1/Nevt) dN/dX histograms. OS - SS bins can be negative (statistical
+    // Build OS - SS, per-event (1/Nevt) dN/dX (`pe`), and differential cross section dsigma/dX
+    // (`xs`, when luminosity is available) histograms. OS - SS bins can be negative (statistical
     // fluctuations): they are kept unchanged in the output file and reported below.
+    auto buildDerivedSet = [&](std::size_t g, TH1D* dphi_sub, TH1D* xT_sub, const char* suf,
+                               const char* yd, const char* yx, double denom, DerivedSet& out) {
+        const char* t = groups[g].tag.c_str();
+        out.dphi_os      = makePerEvent(gh[g].dphi_os,      Form("h_dphi_%s_OS_prompt_%s", t, suf), yd, denom);
+        out.dphi_corr    = makePerEvent(gh[g].dphi_corr,    Form("h_dphi_%s_OS_prompt_corr_%s", t, suf), yd, denom);
+        out.dphi_ss      = makePerEvent(gh[g].dphi_ss,      Form("h_dphi_%s_SS_prompt_%s", t, suf), yd, denom);
+        out.dphi_sub     = makePerEvent(dphi_sub,           Form("h_dphi_%s_OS_sub_SS_prompt_%s", t, suf), yd, denom);
+        out.dphi_cat0    = makePerEvent(gh[g].dphi_cat0,    Form("h_dphi_%s_OS_prompt_cat0_%s", t, suf), yd, denom);
+        out.dphi_cat1    = makePerEvent(gh[g].dphi_cat1,    Form("h_dphi_%s_OS_prompt_cat1_%s", t, suf), yd, denom);
+        out.dphi_cat2    = makePerEvent(gh[g].dphi_cat2,    Form("h_dphi_%s_OS_prompt_cat2_%s", t, suf), yd, denom);
+        out.dphi_cat3    = makePerEvent(gh[g].dphi_cat3,    Form("h_dphi_%s_OS_prompt_cat3_%s", t, suf), yd, denom);
+        out.dphi_mpi     = makePerEvent(gh[g].dphi_mpi,     Form("h_dphi_%s_OS_prompt_samehard_MPI_%s", t, suf), yd, denom);
+        out.dphi_diff    = makePerEvent(gh[g].dphi_diff,    Form("h_dphi_%s_OS_prompt_diffMPI_%s", t, suf), yd, denom);
+        out.dphi_samesys = makePerEvent(gh[g].dphi_samesys, Form("h_dphi_%s_OS_prompt_samesys_diffpair_%s", t, suf), yd, denom);
+        out.dphi_other   = makePerEvent(gh[g].dphi_other,   Form("h_dphi_%s_OS_prompt_other_%s", t, suf), yd, denom);
+
+        out.xT_os        = makePerEvent(gh[g].xT_os,        Form("h_xT_%s_OS_prompt_%s", t, suf), yx, denom);
+        out.xT_corr      = makePerEvent(gh[g].xT_corr,      Form("h_xT_%s_OS_prompt_corr_%s", t, suf), yx, denom);
+        out.xT_ss        = makePerEvent(gh[g].xT_ss,        Form("h_xT_%s_SS_prompt_%s", t, suf), yx, denom);
+        out.xT_sub       = makePerEvent(xT_sub,             Form("h_xT_%s_OS_sub_SS_prompt_%s", t, suf), yx, denom);
+        out.xT_cat0      = makePerEvent(gh[g].xT_cat0,      Form("h_xT_%s_OS_prompt_cat0_%s", t, suf), yx, denom);
+        out.xT_cat1      = makePerEvent(gh[g].xT_cat1,      Form("h_xT_%s_OS_prompt_cat1_%s", t, suf), yx, denom);
+        out.xT_cat2      = makePerEvent(gh[g].xT_cat2,      Form("h_xT_%s_OS_prompt_cat2_%s", t, suf), yx, denom);
+        out.xT_cat3      = makePerEvent(gh[g].xT_cat3,      Form("h_xT_%s_OS_prompt_cat3_%s", t, suf), yx, denom);
+        out.xT_mpi       = makePerEvent(gh[g].xT_mpi,       Form("h_xT_%s_OS_prompt_samehard_MPI_%s", t, suf), yx, denom);
+        out.xT_diff      = makePerEvent(gh[g].xT_diff,      Form("h_xT_%s_OS_prompt_diffMPI_%s", t, suf), yx, denom);
+        out.xT_samesys   = makePerEvent(gh[g].xT_samesys,   Form("h_xT_%s_OS_prompt_samesys_diffpair_%s", t, suf), yx, denom);
+        out.xT_other     = makePerEvent(gh[g].xT_other,     Form("h_xT_%s_OS_prompt_other_%s", t, suf), yx, denom);
+    };
+
     std::vector<TH1D*> extra_hists;
     for (std::size_t g = 0; g < groups.size(); ++g) {
         const char* t = groups[g].tag.c_str();
@@ -782,33 +833,10 @@ void analyze_DDbar_pTgroups(
         extra_hists.push_back(dphi_sub);
         extra_hists.push_back(xT_sub);
 
-        const char* yd = "(1/N_{evt}) dN/d#Delta#phi [rad^{-1}]";
-        const char* yx = "(1/N_{evt}) dN/dx_{T}";
-        gh[g].dphi_os_pe   = makePerEvent(gh[g].dphi_os,   Form("h_dphi_%s_OS_prompt_perevt", t), yd, nAccepted);
-        gh[g].dphi_corr_pe = makePerEvent(gh[g].dphi_corr, Form("h_dphi_%s_OS_prompt_corr_perevt", t), yd, nAccepted);
-        gh[g].dphi_ss_pe   = makePerEvent(gh[g].dphi_ss,   Form("h_dphi_%s_SS_prompt_perevt", t), yd, nAccepted);
-        gh[g].dphi_sub_pe  = makePerEvent(dphi_sub,        Form("h_dphi_%s_OS_sub_SS_prompt_perevt", t), yd, nAccepted);
-        gh[g].dphi_cat0_pe = makePerEvent(gh[g].dphi_cat0, Form("h_dphi_%s_OS_prompt_cat0_perevt", t), yd, nAccepted);
-        gh[g].dphi_cat1_pe = makePerEvent(gh[g].dphi_cat1, Form("h_dphi_%s_OS_prompt_cat1_perevt", t), yd, nAccepted);
-        gh[g].dphi_cat2_pe = makePerEvent(gh[g].dphi_cat2, Form("h_dphi_%s_OS_prompt_cat2_perevt", t), yd, nAccepted);
-        gh[g].dphi_cat3_pe = makePerEvent(gh[g].dphi_cat3, Form("h_dphi_%s_OS_prompt_cat3_perevt", t), yd, nAccepted);
-        gh[g].dphi_mpi_pe  = makePerEvent(gh[g].dphi_mpi,  Form("h_dphi_%s_OS_prompt_samehard_MPI_perevt", t), yd, nAccepted);
-        gh[g].dphi_diff_pe = makePerEvent(gh[g].dphi_diff, Form("h_dphi_%s_OS_prompt_diffMPI_perevt", t), yd, nAccepted);
-        gh[g].dphi_samesys_pe = makePerEvent(gh[g].dphi_samesys, Form("h_dphi_%s_OS_prompt_samesys_diffpair_perevt", t), yd, nAccepted);
-        gh[g].dphi_other_pe = makePerEvent(gh[g].dphi_other, Form("h_dphi_%s_OS_prompt_other_perevt", t), yd, nAccepted);
-
-        gh[g].xT_os_pe   = makePerEvent(gh[g].xT_os,   Form("h_xT_%s_OS_prompt_perevt", t), yx, nAccepted);
-        gh[g].xT_corr_pe = makePerEvent(gh[g].xT_corr, Form("h_xT_%s_OS_prompt_corr_perevt", t), yx, nAccepted);
-        gh[g].xT_ss_pe   = makePerEvent(gh[g].xT_ss,   Form("h_xT_%s_SS_prompt_perevt", t), yx, nAccepted);
-        gh[g].xT_sub_pe  = makePerEvent(xT_sub,        Form("h_xT_%s_OS_sub_SS_prompt_perevt", t), yx, nAccepted);
-        gh[g].xT_cat0_pe = makePerEvent(gh[g].xT_cat0, Form("h_xT_%s_OS_prompt_cat0_perevt", t), yx, nAccepted);
-        gh[g].xT_cat1_pe = makePerEvent(gh[g].xT_cat1, Form("h_xT_%s_OS_prompt_cat1_perevt", t), yx, nAccepted);
-        gh[g].xT_cat2_pe = makePerEvent(gh[g].xT_cat2, Form("h_xT_%s_OS_prompt_cat2_perevt", t), yx, nAccepted);
-        gh[g].xT_cat3_pe = makePerEvent(gh[g].xT_cat3, Form("h_xT_%s_OS_prompt_cat3_perevt", t), yx, nAccepted);
-        gh[g].xT_mpi_pe  = makePerEvent(gh[g].xT_mpi,  Form("h_xT_%s_OS_prompt_samehard_MPI_perevt", t), yx, nAccepted);
-        gh[g].xT_diff_pe = makePerEvent(gh[g].xT_diff, Form("h_xT_%s_OS_prompt_diffMPI_perevt", t), yx, nAccepted);
-        gh[g].xT_samesys_pe = makePerEvent(gh[g].xT_samesys, Form("h_xT_%s_OS_prompt_samesys_diffpair_perevt", t), yx, nAccepted);
-        gh[g].xT_other_pe = makePerEvent(gh[g].xT_other, Form("h_xT_%s_OS_prompt_other_perevt", t), yx, nAccepted);
+        buildDerivedSet(g, dphi_sub, xT_sub, "perevt", yAxisTitle(true, false), yAxisTitle(false, false), nAccepted, gh[g].pe);
+        if (has_lumi) {
+            buildDerivedSet(g, dphi_sub, xT_sub, "xsec", yAxisTitle(true, true), yAxisTitle(false, true), L_ub_inv, gh[g].xs);
+        }
     }
 
     const std::ios_base::fmtflags cout_flags = std::cout.flags();
@@ -851,6 +879,7 @@ void analyze_DDbar_pTgroups(
               << std::setw(9) << "OS-SS"
               << std::setw(10) << "Excl_Unc"
               << std::setw(13) << "Yield/Evt"
+              << std::setw(12) << "Sigma_A[ub]"
               << std::setw(8) << "FCR%"
               << std::setw(8) << "FEX%"
               << std::setw(8) << "GSP%"
@@ -868,7 +897,8 @@ void analyze_DDbar_pTgroups(
                   << std::setw(9) << static_cast<Long64_t>(nos - nss)
                   << std::setw(10) << static_cast<Long64_t>(nunc)
                   << std::scientific << std::setprecision(2) << std::setw(13) << (ncorr / nAccepted)
-                  << std::fixed << std::setprecision(1)
+                  << std::fixed << std::setprecision(2) << std::setw(12) << (has_lumi ? (ncorr / L_ub_inv) : 0.0)
+                  << std::setprecision(1)
                   << std::setw(8) << pct(gh[g].dphi_cat1)
                   << std::setw(8) << pct(gh[g].dphi_cat2)
                   << std::setw(8) << pct(gh[g].dphi_cat3)
@@ -884,6 +914,7 @@ void analyze_DDbar_pTgroups(
     std::cout << "C1 = same scattering but different ccbar pairs, C2 = beam-remnant / unresolved charm" << std::endl;
     std::cout << std::left << std::setw(10) << "Group"
               << std::right << std::setw(10) << "All_OS"
+              << std::setw(13) << "Sigma_OS[ub]"
               << std::setw(16) << "A"
               << std::setw(16) << "A_MPI"
               << std::setw(16) << "B"
@@ -899,12 +930,12 @@ void analyze_DDbar_pTgroups(
         };
         std::cout << std::left << std::setw(10) << TString::Format("(%g,%g)", groups[g].pt1_min, groups[g].pt2_min).Data()
                   << std::right << std::setw(10) << static_cast<Long64_t>(nos)
+                  << std::fixed << std::setprecision(2) << std::setw(13) << (has_lumi ? (nos / L_ub_inv) : 0.0)
                   << std::setw(16) << cell(gh[g].dphi_corr)
                   << std::setw(16) << cell(gh[g].dphi_mpi)
                   << std::setw(16) << cell(gh[g].dphi_diff)
                   << std::setw(16) << cell(gh[g].dphi_samesys)
                   << std::setw(16) << cell(gh[g].dphi_other)
-                  << std::fixed << std::setprecision(2)
                   << std::setw(10) << gh[g].dphi_corr->GetMean()
                   << std::setw(10) << gh[g].dphi_diff->GetMean() << std::endl;
     }
@@ -920,20 +951,25 @@ void analyze_DDbar_pTgroups(
     }
     if (nNegSub == 0) std::cout << "Prompt OS - SS: no negative bins in any pT group." << std::endl;
 
+    auto forEachDerived = [](DerivedSet& ds, auto fn) {
+        fn(ds.dphi_mpi); fn(ds.dphi_diff); fn(ds.dphi_samesys); fn(ds.dphi_other);
+        fn(ds.xT_mpi);   fn(ds.xT_diff);   fn(ds.xT_samesys);   fn(ds.xT_other);
+        fn(ds.dphi_os);  fn(ds.dphi_corr); fn(ds.dphi_ss);      fn(ds.dphi_sub);
+        fn(ds.dphi_cat0); fn(ds.dphi_cat1); fn(ds.dphi_cat2);   fn(ds.dphi_cat3);
+        fn(ds.xT_os);    fn(ds.xT_corr);   fn(ds.xT_ss);        fn(ds.xT_sub);
+        fn(ds.xT_cat0);  fn(ds.xT_cat1);   fn(ds.xT_cat2);     fn(ds.xT_cat3);
+    };
+
     auto freeAllHists = [&]() {
         for (auto& h : gh) {
             delete h.dphi_os;   delete h.dphi_corr;   delete h.dphi_ss;
             delete h.dphi_cat0; delete h.dphi_cat1; delete h.dphi_cat2; delete h.dphi_cat3;
             delete h.xT_os;     delete h.xT_corr;     delete h.xT_ss;
             delete h.xT_cat0;   delete h.xT_cat1;   delete h.xT_cat2;   delete h.xT_cat3;
-            delete h.dphi_os_pe;   delete h.dphi_corr_pe;   delete h.dphi_ss_pe;   delete h.dphi_sub_pe;
-            delete h.dphi_cat0_pe; delete h.dphi_cat1_pe; delete h.dphi_cat2_pe; delete h.dphi_cat3_pe;
-            delete h.xT_os_pe;     delete h.xT_corr_pe;     delete h.xT_ss_pe;     delete h.xT_sub_pe;
-            delete h.xT_cat0_pe;   delete h.xT_cat1_pe;   delete h.xT_cat2_pe;   delete h.xT_cat3_pe;
-            delete h.dphi_mpi; delete h.dphi_diff; delete h.dphi_samesys; delete h.dphi_other;
-            delete h.xT_mpi;   delete h.xT_diff;   delete h.xT_samesys;   delete h.xT_other;
-            delete h.dphi_mpi_pe; delete h.dphi_diff_pe; delete h.dphi_samesys_pe; delete h.dphi_other_pe;
-            delete h.xT_mpi_pe;   delete h.xT_diff_pe;   delete h.xT_samesys_pe;   delete h.xT_other_pe;
+            delete h.dphi_mpi;  delete h.dphi_diff;   delete h.dphi_samesys; delete h.dphi_other;
+            delete h.xT_mpi;    delete h.xT_diff;     delete h.xT_samesys;   delete h.xT_other;
+            forEachDerived(h.pe, [](TH1D* p) { delete p; });
+            forEachDerived(h.xs, [](TH1D* p) { delete p; });
         }
         for (TH1D* h : extra_hists) delete h;
     };
@@ -963,20 +999,15 @@ void analyze_DDbar_pTgroups(
         delete hRunCopy;
     }
 
-    for (const auto& h : gh) {
+    for (auto& h : gh) {
         writeHist(h.dphi_os);   writeHist(h.dphi_corr);   writeHist(h.dphi_ss);
         writeHist(h.dphi_cat0); writeHist(h.dphi_cat1); writeHist(h.dphi_cat2); writeHist(h.dphi_cat3);
         writeHist(h.xT_os);     writeHist(h.xT_corr);     writeHist(h.xT_ss);
         writeHist(h.xT_cat0);   writeHist(h.xT_cat1);   writeHist(h.xT_cat2);   writeHist(h.xT_cat3);
         writeHist(h.dphi_mpi);  writeHist(h.dphi_diff);  writeHist(h.dphi_samesys);  writeHist(h.dphi_other);
         writeHist(h.xT_mpi);    writeHist(h.xT_diff);    writeHist(h.xT_samesys);    writeHist(h.xT_other);
-        writeHist(h.dphi_mpi_pe); writeHist(h.dphi_diff_pe); writeHist(h.dphi_samesys_pe); writeHist(h.dphi_other_pe);
-        writeHist(h.xT_mpi_pe);   writeHist(h.xT_diff_pe);   writeHist(h.xT_samesys_pe);   writeHist(h.xT_other_pe);
-
-        writeHist(h.dphi_os_pe);   writeHist(h.dphi_corr_pe);   writeHist(h.dphi_ss_pe);   writeHist(h.dphi_sub_pe);
-        writeHist(h.dphi_cat0_pe); writeHist(h.dphi_cat1_pe); writeHist(h.dphi_cat2_pe); writeHist(h.dphi_cat3_pe);
-        writeHist(h.xT_os_pe);     writeHist(h.xT_corr_pe);     writeHist(h.xT_ss_pe);     writeHist(h.xT_sub_pe);
-        writeHist(h.xT_cat0_pe);   writeHist(h.xT_cat1_pe);   writeHist(h.xT_cat2_pe);   writeHist(h.xT_cat3_pe);
+        forEachDerived(h.pe, writeHist);
+        if (has_lumi) forEachDerived(h.xs, writeHist);
     }
     for (TH1D* h : extra_hists) writeHist(h);
     outWriteErr = outWriteErr || f_out->TestBit(TFile::kWriteError) || f_out->IsZombie();
@@ -989,19 +1020,33 @@ void analyze_DDbar_pTgroups(
     }
 
     // Generate plots (labels: generator setup from jobinfo / file name, effective track cuts).
+    // Both per-event (1/N_evt dN/dX) and differential cross-section (dsigma/dX, *_xsec) sets are saved.
     gSystem->mkdir(plot_dir, kTRUE);
     const std::string pdir(plot_dir);
     const float te = eff_trk_eta_max;
     const float tp = eff_trk_pt_min;
-    drawGridCanvas("c_dphi_grid", "D0-D0bar delta_phi pT groups", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_grid", te, tp);
-    drawGridCanvas("c_xT_grid", "D0-D0bar xT pT groups", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_grid", te, tp);
-    drawOverlayCanvas("c_dphi_ov", "D0-D0bar delta_phi overlay", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_overlay", 0, te, tp);
-    drawOverlayCanvas("c_xT_ov", "D0-D0bar xT overlay", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_overlay", 0, te, tp);
-    drawScatteringGridCanvas("c_dphi_scat", "D0-D0bar delta_phi by scattering origin", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_scattering_grid", te, tp);
-    drawScatteringGridCanvas("c_xT_scat", "D0-D0bar xT by scattering origin", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_scattering_grid", te, tp);
+    drawGridCanvas("c_dphi_grid", "D0-D0bar delta_phi pT groups", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_grid", te, tp, false);
+    drawGridCanvas("c_xT_grid", "D0-D0bar xT pT groups", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_grid", te, tp, false);
+    drawOverlayCanvas("c_dphi_ov", "D0-D0bar delta_phi overlay", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_overlay", 0, te, tp, false);
+    drawOverlayCanvas("c_xT_ov", "D0-D0bar xT overlay", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_overlay", 0, te, tp, false);
+    drawScatteringGridCanvas("c_dphi_scat", "D0-D0bar delta_phi by scattering origin", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_scattering_grid", te, tp, false);
+    drawScatteringGridCanvas("c_xT_scat", "D0-D0bar xT by scattering origin", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_scattering_grid", te, tp, false);
     if (has_sys_branches) {
-        drawOverlayCanvas("c_dphi_ov_diff", "D0-D0bar delta_phi overlay (diff. MPI)", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_overlay_diffMPI", 1, te, tp);
-        drawOverlayCanvas("c_xT_ov_diff", "D0-D0bar xT overlay (diff. MPI)", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_overlay_diffMPI", 1, te, tp);
+        drawOverlayCanvas("c_dphi_ov_diff", "D0-D0bar delta_phi overlay (diff. MPI)", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_overlay_diffMPI", 1, te, tp, false);
+        drawOverlayCanvas("c_xT_ov_diff", "D0-D0bar xT overlay (diff. MPI)", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_overlay_diffMPI", 1, te, tp, false);
+    }
+
+    if (has_lumi) {
+        drawGridCanvas("c_dphi_grid_xs", "D0-D0bar dsigma/d(delta_phi) pT groups", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_grid_xsec", te, tp, true);
+        drawGridCanvas("c_xT_grid_xs", "D0-D0bar dsigma/dxT pT groups", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_grid_xsec", te, tp, true);
+        drawOverlayCanvas("c_dphi_ov_xs", "D0-D0bar dsigma/d(delta_phi) overlay", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_overlay_xsec", 0, te, tp, true);
+        drawOverlayCanvas("c_xT_ov_xs", "D0-D0bar dsigma/dxT overlay", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_overlay_xsec", 0, te, tp, true);
+        drawScatteringGridCanvas("c_dphi_scat_xs", "D0-D0bar dsigma/d(delta_phi) by scattering origin", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_scattering_grid_xsec", te, tp, true);
+        drawScatteringGridCanvas("c_xT_scat_xs", "D0-D0bar dsigma/dxT by scattering origin", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_scattering_grid_xsec", te, tp, true);
+        if (has_sys_branches) {
+            drawOverlayCanvas("c_dphi_ov_diff_xs", "D0-D0bar dsigma/d(delta_phi) overlay (diff. MPI)", groups, gh, true, ri, y_max, pdir + "/DDbar_dphi_pTgroups_overlay_diffMPI_xsec", 1, te, tp, true);
+            drawOverlayCanvas("c_xT_ov_diff_xs", "D0-D0bar dsigma/dxT overlay (diff. MPI)", groups, gh, false, ri, y_max, pdir + "/DDbar_xT_pTgroups_overlay_diffMPI_xsec", 1, te, tp, true);
+        }
     }
 
     freeAllHists();

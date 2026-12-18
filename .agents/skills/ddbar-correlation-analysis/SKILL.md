@@ -80,8 +80,8 @@ Histograms in `outfile` (`analyze_DDbar_pTgroups.C` writes one set per group):
 - A copy of `hRunInfo` (`jobinfo` is not copied).
 
 Plots in `plot_dir`:
-- `analyze_DDbar.C`: `DDbar_dphi.{pdf,png}` and `DDbar_xT.{pdf,png}` (when `save_plots` is true).
-- `analyze_DDbar_pTgroups.C`: `DDbar_{dphi,xT}_pTgroups_{grid,overlay,scattering_grid,overlay_diffMPI}.{pdf,png}`.
+- `analyze_DDbar.C`: `DDbar_dphi.{pdf,png}` and `DDbar_xT.{pdf,png}` (when `save_plots` is true; y-axis is $\mathrm{d}\sigma/\mathrm{d}X$ when luminosity is available).
+- `analyze_DDbar_pTgroups.C`: per-event plots `DDbar_{dphi,xT}_pTgroups_{grid,overlay,scattering_grid,overlay_diffMPI}.{pdf,png}` and, when a cross section is available, the parallel cross-section set `DDbar_{dphi,xT}_pTgroups_{grid,overlay,scattering_grid,overlay_diffMPI}_xsec.{pdf,png}` ($\mu\text{b}/\text{rad}$ and $\mu\text{b}$).
 
 ## 5. Read the stdout Summary
 

@@ -13,7 +13,7 @@ PYTHIA8 + EvtGen + ROOT simulation suite for charm hadron studies in proton–pr
 | :--- | :--- |
 | `DDbar.C` | Main PYTHIA8 (+ optional EvtGen) generator for $D^0/\bar{D}^0$ pairs; computes `delta_phi`, `xT`, pair kinematics, prompt/non-prompt flags, and FCR/FEX/GSP production categories. Writes the `ddbar` tree, the `hRunInfo` histogram and the per-job `jobinfo` tree. |
 | `analyze_DDbar.C` | ROOT analysis & plotting macro producing $\Delta\phi$ and $x_T$ spectra (prompt OS, SS, OS$-$SS, inclusive, non-prompt, FCR/FEX/GSP/Uncorrelated, and 2D $\Delta\phi$ vs $x_T$). |
-| `analyze_DDbar_pTgroups.C` | ROOT macro computing $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}\Delta\phi$ and $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}x_T$ for a list of `(pT_lead, pT_sub)` threshold groups (default: the 8 standard groups), with an optional $D^0 \to K^-\pi^+$ track-acceptance toy. |
+| `analyze_DDbar_pTgroups.C` | ROOT macro computing per-event yields $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}\Delta\phi$, $(1/N_{\text{evt}})\,\mathrm{d}N/\mathrm{d}x_T$ and differential cross sections $\mathrm{d}\sigma/\mathrm{d}\Delta\phi$, $\mathrm{d}\sigma/\mathrm{d}x_T$ for a list of `(pT_lead, pT_sub)` threshold groups (default: the 8 standard groups), with an optional $D^0 \to K^-\pi^+$ track-acceptance toy. |
 | `plot_cms_y_study.C` | ROOT macro quantifying CMS $D^0 \to K^-\pi^+$ two-track acceptance $\varepsilon_{\text{acc}}(|y|, p_T)$, weight blow-up $1/\varepsilon_{\text{acc}}$, and effective pair statistics $N_{\text{eff}}(y_{\max})$. |
 | `ddbar_ana_common.h` | Header shared by the three analysis macros: track toy, $\Delta\phi$/$x_T$ helpers, histogram normalization, and `hRunInfo`/`jobinfo` reading (labels, seed and configuration checks). Keep it next to the macros. |
 | `check_DDbar_invariants.C` | ROOT macro checking a `DDbar` output (single job or merged) against the `AGENTS.md` invariants, the non-prompt guard and the `jobinfo`/`hRunInfo` bookkeeping. |
@@ -195,6 +195,7 @@ For several `(pT_leading, pT_subleading)` threshold groups, use
 - `pt_groups` is a comma-separated list of `lead:sub` thresholds in GeV/$c$, each keeping $p_T \ge$ the value.
 - The default `""` gives the 8 standard groups `3:3,6:3,5:1,5:2,5:3,10:1,10:2,10:3`.
 - Any number of groups works; the grid canvases adapt. A malformed or repeated entry is an error.
+- Saves both the per-event plot set (`DDbar_{dphi,xT}_pTgroups_{grid,overlay,scattering_grid,overlay_diffMPI}.{pdf,png}`) and, when a cross section is available, the parallel cross-section plot set (`*_xsec.{pdf,png}`, in $\mu\text{b}/\text{rad}$ and $\mu\text{b}$).
 
 The examples use the existing 50M-event sample `output/ddbar_SoftQCD_CP5_5360GeV.root` (32 jobs, written before the file name encoded the job count and seeds). New `./run_DDbar_parallel.sh` outputs carry the full configuration in the name, e.g. `output/ddbar_SoftQCD_CP5_5360GeV_28x750000_seed1.root` with the defaults.
 
@@ -239,7 +240,7 @@ Its acceptance uses $|\eta_{K,\pi}| < 2.4$ and $p_{T,K}, p_{T,\pi} > 0.7$ GeV/$c
   - **C1 — same scattering, different $c\bar{c}$ pairs**: `same_hard_scattering && category == 0`. Both quarks trace back to the same parton system, but to two different $c\bar{c}$ pairs. This happens when the scattering's own parton shower makes an extra $g \to c\bar{c}$ (`*_samesys_diffpair`).
   - **C2 — beam remnant / unresolved**: everything else, mainly beam-remnant charm with `parton_sys = -1` (`*_other`).
   - A + B + C1 + C2 = all prompt OS.
-  - Plots: `figures/DDbar_{dphi,xT}_pTgroups_scattering_grid.{pdf,png}` (all prompt OS, A, A in MPI, B, C1, C2) and `figures/DDbar_{dphi,xT}_pTgroups_overlay_diffMPI.{pdf,png}`.
+  - Plots: `figures/DDbar_{dphi,xT}_pTgroups_scattering_grid[_xsec].{pdf,png}` (all prompt OS, A, A in MPI, B, C1, C2) and `figures/DDbar_{dphi,xT}_pTgroups_overlay_diffMPI[_xsec].{pdf,png}`.
 
 ---
 
